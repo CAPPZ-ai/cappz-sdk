@@ -49,11 +49,11 @@
     "xrpl": "^5.3.0"
   },
   "devDependencies": {
-    "@anthropic-ai/sdk": "^1.12.0",
-    "@types/node": "^22.7.9",
+    "@anthropic-ai/sdk": "^1.15.0",
+    "@types/node": "^22.20.7",
     "esbuild": "^0.28.2",
     "typescript": "^5.6.3",
     "vite-node": "^6.0.0",
-    "vitest": "^5.1.1"
+    "vitest": "^5.1.2"
   }
 }
