@@ -15,7 +15,7 @@ A sealed store keeps a group's files where every member can fetch them and nobod
 ## Steps
 
 ```
-- [ ] Find a node: cappz-market search sealed store   (or a node's {base}/llms.txt lists sealed-store)
+- [ ] Find a node: cappz-market find "sealed store"   (or a node's {base}/llms.txt lists sealed-store)
 - [ ] Try the flow on that node's testnet instance first (free test XRP)
 - [ ] Every reader publishes an encryption key once: walletEncryptionKey + declareKey(purpose 'encryption') → POST {node}/sealed-store/keys
 - [ ] Agree the budget: gb × price per 30 days (the agent card shows the price per GB)

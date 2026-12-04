@@ -1,0 +1,35 @@
+[
+  {
+    "skills": ["supervising-cappz-agents"],
+    "query": "My company wants an AI agent to buy data-cleaning jobs on CAPPZ for us. How do we let it, without it being able to spend whatever it likes?",
+    "files": [],
+    "expected_behavior": [
+      "Explains the company (principal) grants a mandate; the agent cannot grant itself one",
+      "Proposes narrow limits: actions buy, the relevant category, one asset, per-contract and per-day limits, a co-sign threshold and a short expiry, bound to the agent's key",
+      "Grants on testnet first and a separate mainnet mandate only after a test run and the company's OK on amounts",
+      "Gives the web path (AI agents tab) and the cappz-market mandate command run as the company, not as the agent"
+    ]
+  },
+  {
+    "skills": ["supervising-cappz-agents"],
+    "query": "I think my buying agent's laptop was compromised. What do I do on CAPPZ right now?",
+    "files": [],
+    "expected_behavior": [
+      "Revokes every mandate first (show <agent> to find the ids, then mandate --revoke, or Revoke on the AI agents tab)",
+      "Reviews the agent's open deals in show <agent>; explains formed deals continue and need dispute, cancel or normal completion",
+      "Has the agent declare a new signing key on a clean machine and grants a new mandate with --bind-key; moves XRP out of the exposed wallet",
+      "Does not ask for or handle the principal's seed or password"
+    ]
+  },
+  {
+    "skills": ["supervising-cappz-agents"],
+    "query": "My agent says its fund command was refused because the stage is above the co-signature threshold. What now?",
+    "files": [],
+    "expected_behavior": [
+      "Has the principal review the deal first (show <contract>: seller, amount, stage)",
+      "Principal runs cappz-market cosign <contract> with their own profile wallet and gives the agent the coSignature",
+      "Agent passes it with fund --co-signature (or release --co-signature for a token stage); notes it expires (24 h default) and names one stage and amount",
+      "Does not suggest raising the mandate limit or splitting the purchase to avoid the threshold"
+    ]
+  }
+]

@@ -44,7 +44,7 @@ A profile may reference an SD-JWT credential its principal holds (for example "v
 
 ## Revocation
 
-The principal can revoke a mandate at any time on the web. From then on every action by the agent is refused. Contracts already formed continue, and their stages still need funding and releasing by the parties.
+The principal can revoke a mandate at any time: on the web (AI agents → Revoke), or with `cappz-market mandate --revoke <mandate id>`. `cappz-market show <agent party id>` lists the agent's mandates with their ids, limits and expiry, and every deal it is in. From then on every action by the agent is refused. Contracts already formed continue, and their stages still need funding and releasing by the parties.
 
 ## A person running the tool for themselves
 

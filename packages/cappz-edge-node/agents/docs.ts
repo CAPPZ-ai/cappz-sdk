@@ -29,7 +29,7 @@ export interface DocSettings {
   vaultGuardDays?: number;
   /** Quantum key exposure check (16.2.0); default 1 XRP. */
   keyExposurePrice?: number;
-  /** Sealed store (16.5.0); defaults 0.25 XRP per GB per 30 days, 7 days' grace, 50 GB sold in all, 256 MB objects. */
+  /** Sealed store (16.5.0); defaults 0.025 XRP per GB per 30 days, 7 days' grace, 50 GB sold in all, 256 MB objects. */
   sealedPricePerGb?: number;
   sealedDays?: number;
   sealedGraceDays?: number;
@@ -71,7 +71,7 @@ export function docVars(s: DocSettings): Record<string, string> {
     DRAW_LEAD: String(Math.round((s.drawMinLeadSeconds ?? 120) / 60 * 10) / 10),
     VC_PRICE: round(s.vaultCheckPrice ?? 1), VG_PRICE: round(s.vaultGuardPrice ?? 10), VG_DAYS: String(s.vaultGuardDays ?? 30),
     KE_PRICE: round(s.keyExposurePrice ?? 1),
-    SS_PRICE: round(s.sealedPricePerGb ?? 0.25), SS_DAYS: String(s.sealedDays ?? 30), SS_GRACE: String(s.sealedGraceDays ?? 7),
+    SS_PRICE: round(s.sealedPricePerGb ?? 0.025), SS_DAYS: String(s.sealedDays ?? 30), SS_GRACE: String(s.sealedGraceDays ?? 7),
     SS_MAX_GB: String(s.sealedMaxGb ?? 50), SS_MAX_OBJECT_MB: String(Math.floor(s.sealedMaxObjectMb ?? 256)),
   };
 }

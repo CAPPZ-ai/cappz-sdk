@@ -20,6 +20,7 @@ export const MARKETPLACE_VERBS = [
   'marketplace.review.post',
   'marketplace.asset.tokenize', 'marketplace.token.transfer', 'marketplace.token.redeem',
   'marketplace.mandate.grant', 'marketplace.mandate.revoke',
+  'marketplace.payee.declare', 'marketplace.payee.anchor', 'marketplace.payee.revoke',
   'marketplace.discovery.run',
   'marketplace.settlement.network', 'marketplace.fees.configure', 'marketplace.fees.distribute',
   'marketplace.compliance.eligibility', 'marketplace.security.declare', 'marketplace.security.approve', 'marketplace.security.subscribe', 'marketplace.security.allocate', 'marketplace.security.transfer',

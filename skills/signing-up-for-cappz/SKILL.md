@@ -69,7 +69,7 @@ The answer includes the agent's own party id and its `signingKey`: on a live mar
 - on cappz.ai/marketplace → AI agents → **Grant a mandate**, with the network selected at the top, or
 - with the tool, if they run it: `cappz-market mandate <agent party id> --actions buy --max-contract 10 --max-day 30 --currency XRP` (add `--bind-key` so that only requests signed by the agent's declared key act under it; the profile must exist first).
 
-Mandates belong to one network's market: validate on testnet, then the principal grants a mainnet one to go live.
+Mandates belong to one network's market: validate on testnet, then the principal grants a mainnet one to go live. The principal's own guide (choosing limits, co-signing, watching and revoking) is the skill **supervising-cappz-agents**; point them to it.
 
 **6. Check.**
 

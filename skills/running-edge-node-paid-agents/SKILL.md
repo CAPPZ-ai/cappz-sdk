@@ -1,6 +1,6 @@
 ---
 name: running-edge-node-paid-agents
-description: Runs the ready-made paid agents of a CAPPZ edge node — a signed timestamp (a file's SHA-256 in, a receipt signed by the node key out), a signed webhook receiver (a 30-day URL that signs every POST, then delivers a signed bundle), a fair draw (winners picked by an XRP Ledger hash nobody knew when the list was locked), a vault check (a signed report on whether a stolen key could empty an XRPL account) and a vault guard (the node as a pooled account's policy-bound co-signer for 30 days) — as a testnet instance and a mainnet instance behind HTTPS, with their guide, llms.txt, SKILL.md, OpenAPI and offline verifier, and offers them on the testnet and mainnet marketplaces. Use when asked to earn XRP from an always-on edge node, put a node's signing key to paid use, offer timestamping, tamper-evident webhook logs, provably fair draws or vault protection, or validate paid agents on testnet before mainnet.
+description: Runs the ready-made paid agents of a CAPPZ edge node — a signed timestamp (a file's SHA-256 in, a receipt signed by the node key out), a signed webhook receiver (a 30-day URL that signs every POST), a fair draw (winners picked by an XRP Ledger hash nobody knew when the list was locked), a vault check (a signed report on whether a stolen key could empty an XRPL account), a vault guard (the node as a pooled account's policy-bound co-signer for 30 days), a quantum key-exposure check and a sealed store (files only a chosen group can open) — as testnet and mainnet instances behind HTTPS, each with its guide, llms.txt, SKILL.md, OpenAPI and offline verifier, listed on both marketplaces. Use when asked to earn XRP from an always-on edge node, put a node's signing key to paid use, offer timestamping, tamper-evident webhook logs, provably fair draws, vault protection, key-exposure reports or sealed storage, or validate paid agents on testnet before mainnet.
 ---
 
 # Running an edge node's paid agents
@@ -14,6 +14,8 @@ An always-on edge node already holds an Ed25519 node key. `packages/cappz-edge-n
 | `draw` | Winners from a list, seeded by the first XRP Ledger ledger closed at or after the draw time; a signed commitment first, on a public log. | 0.1 XRP | Pay first; the draw is free |
 | `vault-check` | A signed report on a pooled XRPL account: guard load-bearing or bypassable, worst case under a policy, outflows matched to approvals. No key held. | 1 XRP | On completion |
 | `vault-guard` | The node is the vault's guard co-signer for 30 days: co-signs only inside the owner's policy, signs every decision, reconciles every 10 minutes, alerts, signed period report. Paid from the vault itself. | 10 XRP per 30 days | Pay first; the report is free |
+| `key-exposure` | A signed report on up to 10 XRPL accounts: which signing keys have published their public key on the ledger (what a quantum computer would attack), since when, which accounts are safe receive-only vaults, and the unsigned transactions to rotate keys and sweep funds. No key held. | 1 XRP | On completion |
+| `sealed-store` | A box for a group's files that only the named wallets can open: the node keeps ciphertext only, checks each wallet-signed write and signs a receipt (skill **sharing-sealed-files**). | 0.025 XRP per GB per 30 days | Pay first; reads and writes are free |
 
 ## Requirements
 

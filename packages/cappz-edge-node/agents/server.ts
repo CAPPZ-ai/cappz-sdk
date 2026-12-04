@@ -114,7 +114,7 @@ const VAULT_GUARD_DAYS = Number(env('CAPPZ_VAULT_GUARD_DAYS', '30'));
 /** 32 random bytes (hex) the guard keys are derived from; unset → the guard is not offered. Back it up. */
 const GUARD_SECRET = env('CAPPZ_VAULT_GUARD_SECRET');
 // 16.5.0 — sealed store: storage for ciphertext only, on the drive CAPPZ_SEALED_STORE_DIR names; the node sells at most CAPPZ_SEALED_MAX_GB.
-const SEALED_PRICE = Number(env('CAPPZ_SEALED_PRICE_XRP_PER_GB', '0.25'));
+const SEALED_PRICE = Number(env('CAPPZ_SEALED_PRICE_XRP_PER_GB', '0.025'));
 const SEALED_MAX_GB = Number(env('CAPPZ_SEALED_MAX_GB', '50'));
 const SEALED_SETTINGS = {
   days: Number(env('CAPPZ_SEALED_DAYS', '30')), graceDays: Number(env('CAPPZ_SEALED_GRACE_DAYS', '7')), maxGb: SEALED_MAX_GB,

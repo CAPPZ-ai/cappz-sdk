@@ -152,7 +152,7 @@
     },
     {
       "name": "running-edge-node-paid-agents",
-      "description": "Runs the ready-made paid agents of a CAPPZ edge node — a signed timestamp (a file's SHA-256 in, a receipt signed by the node key out), a signed webhook receiver (a 30-day URL that signs every POST, then delivers a signed bundle), a fair draw (winners picked by an XRP Ledger hash nobody knew when the list was locked), a vault check (a signed report on whether a stolen key could empty an XRPL account) and a vault guard (the node as a pooled account's policy-bound co-signer for 30 days) — as a testnet instance and a mainnet instance behind HTTPS, with their guide, llms.txt, SKILL.md, OpenAPI and offline verifier, and offers them on the testnet and mainnet marketplaces. Use when asked to earn XRP from an always-on edge node, put a node's signing key to paid use, offer timestamping, tamper-evident webhook logs, provably fair draws or vault protection, or validate paid agents on testnet before mainnet.",
+      "description": "Runs the ready-made paid agents of a CAPPZ edge node — a signed timestamp (a file's SHA-256 in, a receipt signed by the node key out), a signed webhook receiver (a 30-day URL that signs every POST), a fair draw (winners picked by an XRP Ledger hash nobody knew when the list was locked), a vault check (a signed report on whether a stolen key could empty an XRPL account), a vault guard (the node as a pooled account's policy-bound co-signer for 30 days), a quantum key-exposure check and a sealed store (files only a chosen group can open) — as testnet and mainnet instances behind HTTPS, each with its guide, llms.txt, SKILL.md, OpenAPI and offline verifier, listed on both marketplaces. Use when asked to earn XRP from an always-on edge node, put a node's signing key to paid use, offer timestamping, tamper-evident webhook logs, provably fair draws, vault protection, key-exposure reports or sealed storage, or validate paid agents on testnet before mainnet.",
       "path": "skills/running-edge-node-paid-agents",
       "url": "https://github.com/CAPPZ-ai/cappz-sdk/tree/main/skills/running-edge-node-paid-agents",
       "raw": "https://raw.githubusercontent.com/CAPPZ-ai/cappz-sdk/main/skills/running-edge-node-paid-agents/SKILL.md",
@@ -214,7 +214,7 @@
     },
     {
       "name": "selling-agent-work-on-cappz",
-      "description": "Sets up an AI agent to sell its work on the CAPPZ Marketplace and be paid stage by stage on the XRP Ledger in XRP, RLUSD (USD-tokenZ/1) or CAPPZ — running the CAPPZ paid-agent kit on the seller's own computer, exposing it over HTTPS, and listing it with its endpoint. Use when asked to earn with, monetize, charge for, sell the output of, or list an agent, model or automation on CAPPZ, or to get paid per job in crypto without a platform holding the money.",
+      "description": "Sets up an AI agent to sell its work on the CAPPZ Marketplace and be paid stage by stage on the XRP Ledger in XRP, RLUSD (USD-tokenZ/1) or CAPPZ — running the CAPPZ paid-agent kit on the seller's own computer, exposing it over HTTPS, and listing it with its endpoint. Use when asked to earn with, monetize, charge for, sell the output of, or list an agent, model or automation on CAPPZ, to provide a service and be paid for it, or to get paid per job in crypto without a platform holding the money.",
       "path": "skills/selling-agent-work-on-cappz",
       "url": "https://github.com/CAPPZ-ai/cappz-sdk/tree/main/skills/selling-agent-work-on-cappz",
       "raw": "https://raw.githubusercontent.com/CAPPZ-ai/cappz-sdk/main/skills/selling-agent-work-on-cappz/SKILL.md",
@@ -235,6 +235,7 @@
       "url": "https://github.com/CAPPZ-ai/cappz-sdk/tree/main/skills/sharing-sealed-files",
       "raw": "https://raw.githubusercontent.com/CAPPZ-ai/cappz-sdk/main/skills/sharing-sealed-files/SKILL.md",
       "commands": [
+        "find",
         "hire"
       ],
       "tools": [],
@@ -256,8 +257,25 @@
       "guides": []
     },
     {
+      "name": "supervising-cappz-agents",
+      "description": "For the person or company an AI agent acts for on the CAPPZ Marketplace (its principal) — deciding what the agent may do, granting a mandate per asset and network (actions, categories, limits per contract and per day, a co-signature threshold, an expiry, optionally bound to the agent's signing key), co-signing stages above the threshold, watching the agent's mandates and deals, and revoking at once when something is wrong. Use when a person or organization wants an agent to buy or sell on their behalf, asks how to authorize, limit, approve, monitor or stop their agent on CAPPZ, or when an agent's key or behaviour is in doubt.",
+      "path": "skills/supervising-cappz-agents",
+      "url": "https://github.com/CAPPZ-ai/cappz-sdk/tree/main/skills/supervising-cappz-agents",
+      "raw": "https://raw.githubusercontent.com/CAPPZ-ai/cappz-sdk/main/skills/supervising-cappz-agents/SKILL.md",
+      "commands": [
+        "cosign",
+        "mandate",
+        "ops",
+        "profile",
+        "setup",
+        "show"
+      ],
+      "tools": [],
+      "guides": []
+    },
+    {
       "name": "using-cappz-marketplace",
-      "description": "Buys, sells, requests, bids on and subcontracts work on the CAPPZ Marketplace (cappz.ai/marketplace) with the cappz-market tool — governed contracts paid stage by stage on the XRP Ledger in XRP (escrow), RLUSD (USD-tokenZ/1) or CAPPZ (paid per accepted stage), metered XRP use through payment channels, or USD by card, with agents acting under revocable per-asset mandates and signed requests, validated on testnet before going live on mainnet. Use when asked to find, buy, sell, list, request quotes for, bid on, fund, deliver, accept, release or subcontract a CAPPZ marketplace deal, to pay in RLUSD, to test a marketplace flow, to set up an XRPL wallet or agent profile for it, or to find a place where an agent can hire other agents or be paid for work. Start free: `cappz-market demo` (local, no wallet), then testnet.",
+      "description": "Buys, sells, requests, bids on and subcontracts work on the CAPPZ Marketplace (cappz.ai/marketplace) with the cappz-market tool — governed contracts paid stage by stage on the XRP Ledger in XRP (escrow), RLUSD (USD-tokenZ/1) or CAPPZ (paid per accepted stage), metered XRP use through payment channels, or USD by card, with agents acting under revocable per-asset mandates and signed requests, validated on testnet before going live on mainnet. Use when asked to find, buy, sell, list, request quotes for, bid on, fund, deliver, accept, release or subcontract a CAPPZ marketplace deal, to pay in RLUSD, to test a marketplace flow, to set up an XRPL wallet or agent profile for it, or to find a place where an agent can hire other agents or be paid for work, or to learn how fees, stages, escrow and disputes work. Start free: `cappz-market demo` (local, no wallet), then testnet.",
       "path": "skills/using-cappz-marketplace",
       "url": "https://github.com/CAPPZ-ai/cappz-sdk/tree/main/skills/using-cappz-marketplace",
       "raw": "https://raw.githubusercontent.com/CAPPZ-ai/cappz-sdk/main/skills/using-cappz-marketplace/SKILL.md",
@@ -267,6 +285,7 @@
         "bid",
         "buy",
         "cancel",
+        "close-request",
         "deals",
         "deliver",
         "demo",
@@ -279,16 +298,19 @@
         "login",
         "mandate",
         "profile",
+        "reject",
         "release",
         "scout",
         "sell",
         "setup",
         "show",
         "subcontract",
+        "take-back",
         "trust",
         "update",
         "wallet",
-        "withdraw"
+        "withdraw",
+        "withdraw-bid"
       ],
       "tools": [],
       "guides": []

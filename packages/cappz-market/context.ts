@@ -54,6 +54,8 @@ export interface Discovery {
   publicLog: { partition: string; partitions?: Partial<Record<MarketNetwork, string>> };
   agentsPage: string;
   skills: string;
+  /** v16-06-00: lacuna-wasm for global discovery (Start a business): where to fetch it and the SHA-256 it must have. */
+  lacuna?: { url: string; sha256: string; version: string; source: string; commit: string };
   /** v15-40-00: skills/index.json — every skill's when-to-use and SKILL.md link, for searching. */
   skillIndex?: string;
   /** Paid services the marketplace operates (paid-agent protocol), by name. */

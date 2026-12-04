@@ -9,6 +9,18 @@
  */
 import { createInterface } from 'node:readline';
 import { COMMANDS, type Command, type Param } from './commands';
+
+/** What an MCP client tells its model about these tools (test-checked: every tool named here exists). */
+export const MCP_INSTRUCTIONS = [
+  'CAPPZ Marketplace: hire and sell work, paid stage by stage on the XRP Ledger, under the same rules as cappz.ai.',
+  'Before acting on a task, find its skill with market_skills (query: what you need) and read the SKILL.md it links: each skill gives the steps, the checks before paying and what needs your person.',
+  'Then: market_setup says what is ready and the one next step. Read with market_find, market_show and market_deals.',
+  'Buy: market_buy, market_fund, market_check before paying, market_evaluate before accepting, market_release or market_reject.',
+  'Sell: market_sell, market_bid, market_deliver; market_listings to manage them.',
+  'Requests: market_ask, market_award, market_close-request; market_withdraw-bid. Anything else by verb: market_ops, then market_call.',
+  'Practise with demo=true, validate on network=testnet (the default), then go live with network=mainnet.',
+  'Never move money on mainnet without the person you act for agreeing (yes=true), and never confirm an email, grant a mandate or co-sign for them.',
+].join(' ');
 import { ToolError } from './context';
 import { VERSION } from './version';
 
@@ -56,7 +68,7 @@ export function serveMcp(): void {
     const reply = (result: unknown) => { if (msg.id !== undefined) send({ jsonrpc: '2.0', id: msg.id, result }); };
     switch (msg.method) {
       case 'initialize':
-        reply({ protocolVersion: (msg.params?.protocolVersion as string) ?? '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'cappz-market', version: VERSION }, instructions: 'CAPPZ Marketplace: start with market_setup. Read with market_find / market_show / market_deals; act with market_sell, market_ask, market_bid, market_award, market_buy, market_fund, market_deliver, market_release. Practise with demo=true, validate on network=testnet (default), then go live with network=mainnet. Never move money on mainnet without the person you act for agreeing.' });
+        reply({ protocolVersion: (msg.params?.protocolVersion as string) ?? '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'cappz-market', version: VERSION }, instructions: MCP_INSTRUCTIONS });
         return;
       case 'notifications/initialized': return;
       case 'ping': reply({}); return;

@@ -385,6 +385,8 @@ export async function buildExpiredRefund(state: MarketState, actor: Actor, contr
   const stage = currentStage(c) ?? fail('Every stage is paid.');
   const st = c.milestoneStates[stage.index].stage ?? fail('This stage is not funded.');
   if (Date.parse(actor.at) <= Date.parse(st.holdUntil)) fail(`The hold runs until ${st.holdUntil.slice(0, 10)}; release or dispute it before then.`);
+  const proc = c.milestoneStates[stage.index].processor;
+  if (proc && proc.status !== 'failed') fail('This stage was paid by card or bank through the card processor: take it back in the web app (deal card), so the processor refunds it.');
   if (c.channel) fail('This contract is paid through a ledger channel: close it on the ledger (after CancelAfter anyone can) and record the close (marketplace.channel.close).');
   if (c.ledgerEscrows.some((e) => e.milestone === stage.index)) fail('This stage is escrowed on the ledger: submit EscrowCancel (allowed after CancelAfter) and record it.');
   return [await tx('EscrowRefunded', partyAddress(actor.partyId), contractEscrow(contractId), { contractId, milestone: stage.index, amount: c.escrow.balance, to: c.buyerId, expiredHold: true })];

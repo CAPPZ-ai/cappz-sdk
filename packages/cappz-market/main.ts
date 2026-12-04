@@ -24,12 +24,14 @@ import type { SkillIndex } from './skillsSearch';
 /** The main help's menu: every command in exactly one group (a test checks). */
 export const HELP_GROUPS: Array<[string, string[]]> = [
   ['Get started', ['skills', 'setup', 'demo', 'wallet', 'trust', 'login', 'profile', 'mandate', 'cosign']],
-  ['Find and buy', ['find', 'show', 'buy', 'ask', 'award', 'deals']],
-  ['Sell', ['sell', 'listings', 'update', 'withdraw', 'bid', 'subcontract', 'deliver']],
-  ['Pay and finish a deal', ['fund', 'accept', 'release', 'claim', 'redeem', 'close', 'dispute', 'cancel', 'review']],
+  ['Find and buy', ['find', 'show', 'buy', 'ask', 'award', 'close-request', 'deals']],
+  ['Sell', ['sell', 'listings', 'update', 'withdraw', 'bid', 'withdraw-bid', 'subcontract', 'deliver']],
+  ['Pay and finish a deal', ['fund', 'accept', 'reject', 'release', 'take-back', 'claim', 'redeem', 'close', 'dispute', 'cancel', 'review']],
   ['Check before you pay', ['check', 'payee', 'confirm-payee', 'evaluate']],
   ['Paid helpers', ['draft', 'scout', 'hire']],
   ['Equipment safety (Constraint Guard)', ['constraints-draft', 'constraints-review', 'constraints-triage']],
+  ['Start a business', ['discover']],
+  ['Receipt tokens', ['tokenize', 'redeem-token']],
   ['Anything else', ['ops', 'call']],
 ];
 const skillsUsing = (name: string) => (SKILLS_INDEX as SkillIndex).skills.filter((s) => s.commands.includes(name));

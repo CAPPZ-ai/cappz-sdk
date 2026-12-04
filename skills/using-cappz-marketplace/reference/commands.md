@@ -20,6 +20,8 @@ Generated from the tool's command table (packages/cappz-market/commands.ts). Eve
 - [withdraw](#withdraw)
 - [ask](#ask)
 - [bid](#bid)
+- [close-request](#close-request)
+- [withdraw-bid](#withdraw-bid)
 - [award](#award)
 - [buy](#buy)
 - [subcontract](#subcontract)
@@ -31,6 +33,8 @@ Generated from the tool's command table (packages/cappz-market/commands.ts). Eve
 - [redeem](#redeem)
 - [close](#close)
 - [dispute](#dispute)
+- [reject](#reject)
+- [take-back](#take-back)
 - [cancel](#cancel)
 - [review](#review)
 - [check](#check)
@@ -43,6 +47,9 @@ Generated from the tool's command table (packages/cappz-market/commands.ts). Eve
 - [constraints-review](#constraints-review)
 - [constraints-triage](#constraints-triage)
 - [hire](#hire)
+- [discover](#discover)
+- [tokenize](#tokenize)
+- [redeem-token](#redeem-token)
 - [skills](#skills)
 - [ops](#ops)
 - [call](#call)
@@ -165,7 +172,7 @@ MCP tool: `market_find`.
 
 `cappz-market show <id>`
 
-Show one listing, request (with its bids), contract, party or token by id.
+Show one listing, request (with its bids), contract, party (with the mandates it holds or granted, and its deals) or token by id.
 
 MCP tool: `market_show`.
 
@@ -276,6 +283,26 @@ Bid to fill an open request at your price and date.
 | `--acceptance` | string |  | Acceptance criteria for your delivery (default: the request’s own, when it states them). |
 
 MCP tool: `market_bid`.
+
+## close-request
+
+`cappz-market close-request <request>`
+
+Buyer: close one of your requests to new bids (bids already awarded stay contracts; open bids can no longer be awarded), with the reason recorded.
+
+| Option | Type | Required | What it is |
+|---|---|---|---|
+| `--reason` | string |  | Why (for example: filled elsewhere, no longer needed). |
+
+MCP tool: `market_close-request`.
+
+## withdraw-bid
+
+`cappz-market withdraw-bid <bid>`
+
+Bidder: withdraw one of your bids that has not been awarded, so the buyer can no longer award it.
+
+MCP tool: `market_withdraw-bid`.
 
 ## award
 
@@ -418,6 +445,27 @@ Buyer or seller: raise a dispute on a contract; a marketplace operator decides r
 | `--reason` | string | yes | What went wrong. |
 
 MCP tool: `market_dispute`.
+
+## reject
+
+`cappz-market reject <contract>`
+
+Buyer: reject the delivery of the current stage with the reason, so the seller can deliver again (the stage goes back to waiting on the seller; nothing is paid). For a disagreement the seller will not fix, use dispute.
+
+| Option | Type | Required | What it is |
+|---|---|---|---|
+| `--reason` | string | yes | What does not match what was agreed (recorded on the log, so the seller can fix it). |
+| `--milestone` | number |  | Stage index (default: the stage waiting on you). |
+
+MCP tool: `market_reject`.
+
+## take-back
+
+`cappz-market take-back <contract>`
+
+Buyer: after a stage’s 30-day hold has ended unreleased, take its funds back (a stage funded by reference). Ledger escrows return with EscrowCancel and payment channels by closing; a card-paid USD stage is refunded in the web app.
+
+MCP tool: `market_take-back`.
 
 ## cancel
 
@@ -594,6 +642,58 @@ Hire a CAPPZ paid agent at its URL: open a job, pay each stage from your wallet,
 | `--timeout` | number |  | Minutes to wait for the whole job (default 15). |
 
 MCP tool: `market_hire`.
+
+## discover
+
+`cappz-market discover <interests>`
+
+Start a business: map existing offerings in a space and find the gaps between them (lacuna whitespace), as concepts to test. You are the researcher: run it once to get the research brief, write your answer to a JSON file, run it again with --offerings; optionally a third time with --concepts to name the gaps. Offerings you report are labelled agent-reported; CAPPZ listings are added as verified.
+
+| Option | Type | Required | What it is |
+|---|---|---|---|
+| `--region` | string |  | Give extra attention to a region. |
+| `--offerings` | string |  | JSON file: your answer to the research brief (an array of existing offerings). |
+| `--concepts` | string |  | JSON file: your answer to the concept brief from the previous run. |
+| `--lacuna` | string |  | A local lacuna_wasm.wasm (default: fetched from the marketplace); it must match the SHA-256 the discovery document publishes. |
+| `--lacuna-sha256` | string |  | Offline only: the SHA-256 to check --lacuna against when the discovery document cannot be reached. |
+
+MCP tool: `market_discover`.
+
+## tokenize
+
+`cappz-market tokenize`
+
+Issue receipt tokens for a specific asset you hold (stored goods, a production right, equipment title, storage space, a service voucher): one token redeems for a stated quantity, backed by a custodian and evidence by hash. Answer the three questions honestly; a token that looks like a security is refused here (securities have their own path).
+
+| Option | Type | Required | What it is |
+|---|---|---|---|
+| `--name` | string | yes | Token name, e.g. "Bin 4 yellow corn, 2026 crop". |
+| `--category` | string | yes | A category that takes receipt tokens (see reference/catalog.md): crops/grains, crops/specialty, equipment, land. |
+| `--kind` | string | yes | warehouse-receipt, production-right, equipment-title, storage-right or service-voucher. |
+| `--supply` | number | yes | How many tokens to issue (whole number). |
+| `--redeems` | number | yes | What one token redeems for: the quantity… |
+| `--unit` | string | yes | …and its unit (e.g. bu). |
+| `--custodian` | string | yes | Who holds the asset (e.g. the elevator or warehouse). |
+| `--evidence` | string | yes | A file proving the backing (warehouse receipt, title), hashed locally; only the hash is published. |
+| `--evidence-kind` | string |  | What the evidence is (default document). |
+| `--redeemable` | string | yes | yes or no: can a holder redeem it for that specific asset, right or service? |
+| `--profit-from-others` | string | yes | yes or no: do holders expect a profit from the efforts of others? |
+| `--share-of-business` | string | yes | yes or no: is it a share of a business rather than a receipt for an asset? |
+| `--description` | string |  | What buyers should know. |
+
+MCP tool: `market_tokenize`.
+
+## redeem-token
+
+`cappz-market redeem-token <token>`
+
+Holder: redeem receipt tokens for what they stand for; the custodian named on the token hands over the asset.
+
+| Option | Type | Required | What it is |
+|---|---|---|---|
+| `--amount` | number | yes | How many tokens to redeem (whole number). |
+
+MCP tool: `market_redeem-token`.
 
 ## skills
 

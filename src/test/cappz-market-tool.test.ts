@@ -1,8 +1,10 @@
 import { describe, expect, it, beforeAll } from 'vitest';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { COMMANDS, commandOf } from '../../packages/cappz-market/commands';
+import { MCP_INSTRUCTIONS } from '../../packages/cappz-market/mcp';
 import { parseArgs, HELP_GROUPS } from '../../packages/cappz-market/main';
 import { skillsIndex } from '../../packages/cappz-market/skillsIndex';
 import { searchSkills } from '../../packages/cappz-market/skillsSearch';
@@ -10,8 +12,7 @@ import { callTool, toolList } from '../../packages/cappz-market/mcp';
 import { marketNetwork } from '../../packages/cappz-market/context';
 import { MARKET_NETWORKS, PUBLIC_LOG_PARTITION, marketPartition } from '../lib/marketplace/publicLog';
 import { settlementPolicyFor } from '../lib/marketplace/settlement';
-import { commandsMarkdown } from '../../packages/cappz-market/docs';
-import { readFileSync } from 'node:fs';
+import { catalogMarkdown, commandsMarkdown } from '../../packages/cappz-market/docs';
 import { resolve as resolvePath } from 'node:path';
 
 /** Repo-relative paths resolved from this file, so the test also passes when a host app runs it from node_modules. */
@@ -50,6 +51,74 @@ describe('cappz-market tool', () => {
     await expect(run('show', { id: 'nothing-here' })).rejects.toThrow(/Nothing with id/);
   });
 
+  it('a bidder withdraws an unawarded bid and the buyer closes a request; only they can, and an awarded bid stays a contract', async () => {
+    const asked = await run('ask', { title: 'Clean 500 product rows', category: 'agents', quantity: 2, unit: 'job', maxPrice: 40, currency: 'USD' }) as { requestId: string };
+    const first = await run('bid', { request: asked.requestId, price: 30 }, { as: 'agentco' }) as { bidId: string };
+    const second = await run('bid', { request: asked.requestId, price: 35, quantity: 1 }, { as: 'prairie-creek' }) as { bidId: string };
+    await expect(run('withdraw-bid', { bid: first.bidId })).rejects.toThrow(/Only the bidder/);
+    expect(await run('withdraw-bid', { bid: first.bidId }, { as: 'agentco' })).toMatchObject({ recorded: ['SupplyOfferWithdrawn'], withdrawn: true });
+    expect(await run('withdraw-bid', { bid: first.bidId }, { as: 'agentco' })).toMatchObject({ next: 'Already withdrawn.' });
+    await expect(run('award', { request: asked.requestId, bid: first.bidId })).rejects.toThrow(/withdrawn/);
+    await run('award', { request: asked.requestId, bid: second.bidId });
+    await expect(run('withdraw-bid', { bid: second.bidId }, { as: 'prairie-creek' })).rejects.toThrow(/contract now/);
+    await expect(run('close-request', { request: asked.requestId }, { as: 'agentco' })).rejects.toThrow(/Only the buyer/);
+    expect(await run('close-request', { request: asked.requestId, reason: 'filled elsewhere' })).toMatchObject({ recorded: ['SupplyRequestClosed'], open: false, reason: 'filled elsewhere' });
+    await expect(run('bid', { request: asked.requestId, price: 20 }, { as: 'agentco' })).rejects.toThrow(/closed/);
+    expect(await run('close-request', { request: asked.requestId })).toMatchObject({ next: 'Already closed.' });
+  });
+
+  it('the buyer rejects a delivery with a reason (the seller delivers again), and takes back a stage whose hold ended', async () => {
+    const bought = await run('buy', { listing: 'l-basil-nc', quantity: 2 }) as { contractId: string };
+    await run('fund', { contract: bought.contractId });
+    await expect(run('reject', { contract: bought.contractId, reason: 'nothing yet' })).rejects.toThrow(/No stage .* delivery waiting/);
+    const file = join(process.env.CAPPZ_HOME!, 'wrong.txt'); writeFileSync(file, 'the wrong variety');
+    await run('deliver', { contract: bought.contractId, file }, { as: 'blue-ridge-herbs' });
+    await expect(run('reject', { contract: bought.contractId, reason: 'x' }, { as: 'blue-ridge-herbs' })).rejects.toThrow(/Only the buyer/);
+    expect(await run('reject', { contract: bought.contractId, reason: 'Thai basil delivered; holy basil ordered' })).toMatchObject({ recorded: ['DeliveryRejected'], state: 'pending' });
+    const shown = await run('show', { id: bought.contractId }) as { deal: { nextAction: { by: string } } };
+    expect(shown.deal.nextAction.by).toBe('seller');
+    await expect(run('take-back', { contract: bought.contractId })).rejects.toThrow(/hold runs until/);
+    // The practice market keeps its own clock: move it past the hold.
+    const demoFile = join(process.env.CAPPZ_HOME!, 'demo.json'); const saved = JSON.parse(readFileSync(demoFile, 'utf8'));
+    writeFileSync(demoFile, JSON.stringify({ ...saved, now: new Date(Date.parse(saved.now) + 60 * 86_400_000).toISOString() }));
+    expect(await run('take-back', { contract: bought.contractId })).toMatchObject({ recorded: ['EscrowRefunded'], refunded: true });
+  });
+
+  it('issues receipt tokens only with the three questions answered and refuses a security; a holder redeems them', async () => {
+    const evidence = join(process.env.CAPPZ_HOME!, 'warehouse-receipt.pdf'); writeFileSync(evidence, 'warehouse receipt 4411');
+    const base = { name: 'Bin 4 yellow corn', category: 'crops/grains', kind: 'warehouse-receipt', supply: 100, redeems: 10, unit: 'bu', custodian: 'Story County Elevator', evidence, redeemable: 'yes', profitFromOthers: 'no', shareOfBusiness: 'no' };
+    await expect(run('tokenize', { ...base, redeemable: 'maybe' })).rejects.toThrow(/--redeemable is yes or no/);
+    await expect(run('tokenize', { ...base, profitFromOthers: 'yes' })).rejects.toThrow(/investment contract/);
+    await expect(run('tokenize', { ...base, category: 'agents' })).rejects.toThrow(/cannot be tokenized/);
+    const t = await run('tokenize', base) as { tokenId: string; classification: string; recorded: string[] };
+    expect(t).toMatchObject({ classification: 'receipt', recorded: ['AssetTokenized'] });
+    expect(await run('redeem-token', { token: t.tokenId, amount: 3 })).toMatchObject({ recorded: ['TokenRedeemed'], redeems: '30 bu', custodian: 'Story County Elevator' });
+    await expect(run('redeem-token', { token: t.tokenId, amount: 1000 })).rejects.toThrow(/Not enough tokens/);
+  });
+
+  it('discover: gives the research brief first, refuses an unchecked lacuna module, then finds gaps in the offerings', async () => {
+    const step1 = await run('discover', { interests: 'cold storage for small farms' }) as { step: number; brief: string; next: string };
+    expect(step1.step).toBe(1);
+    expect(step1.brief).toContain('cold storage for small farms');
+    expect(step1.next).toContain('--offerings');
+    const home = process.env.CAPPZ_HOME!;
+    const offerings = join(home, 'offerings.json');
+    const kinds = ['walk-in cooler kit', 'shared cold room', 'solar cold box', 'reefer trailer rental', 'evaporative cooler', 'ice bank', 'co-op warehouse', 'mobile precooler'];
+    writeFileSync(offerings, JSON.stringify(kinds.map((k, i) => ({ name: k, kind: i % 2 ? 'service' : 'product', problem: `produce spoils after ${k} harvest`, mechanism: `${k} cooling method ${i}`, customer: i % 3 ? 'small farms' : 'farm co-ops', model: i % 2 ? 'rental per month' : 'one-time purchase', geography: 'global', priceBand: `${100 * (i + 1)} USD`, demand: 3 + i % 5, maturity: 0.3 + i / 20, evidence: 'general knowledge' }))));
+    const wasm = join(home, 'lacuna_wasm.wasm'); writeFileSync(wasm, 'not the module');
+    await expect(run('discover', { interests: 'cold storage for small farms', offerings, lacuna: wasm })).rejects.toThrow(/No trusted SHA-256|integrity check failed/);
+    await expect(run('discover', { interests: 'cold storage for small farms', offerings, lacuna: wasm, lacunaSha256: 'a'.repeat(64) })).rejects.toThrow(/integrity check failed/);
+    const real = resolve(__dirname, '../../../cappz/src/lib/lacuna/wasm/lacuna_wasm.wasm'); // the app repo beside this one, when present
+    if (!existsSync(real)) return;
+    const sha = createHash('sha256').update(readFileSync(real)).digest('hex');
+    const step2 = await run('discover', { interests: 'cold storage for small farms', offerings, lacuna: real, lacunaSha256: sha }) as { step: number; engine: string; sources: { agentReported: number }; concepts: Array<{ writtenBy: string; neighbors: string[] }>; conceptBrief?: string };
+    expect(step2).toMatchObject({ step: 2, sources: { agentReported: 8 } });
+    expect(step2.engine).toMatch(/^lacuna-wasm/);
+    expect(step2.concepts.length).toBeGreaterThan(0);
+    expect(step2.concepts[0].writtenBy).toBe('lacuna');
+    expect(step2.conceptBrief).toContain('whitespace');
+  });
+
   it('parses flags, positionals and kebab-case; unknown options fail with a hint', () => {
     const p = parseArgs(commandOf('bid')!, ['rq-1', '--price', '3', '--by=2026-12-01', '--demo', '--as', 'agentco']);
     expect(p.args).toEqual({ request: 'rq-1', price: '3', by: '2026-12-01' });
@@ -81,6 +150,10 @@ describe('cappz-market tool', () => {
     expect(readFileSync(repo('skills/using-cappz-marketplace/reference/commands.md'), 'utf8')).toBe(commandsMarkdown());
   });
 
+  it('the category and region reference is generated from the catalog and up to date', () => {
+    expect(readFileSync(repo('skills/using-cappz-marketplace/reference/catalog.md'), 'utf8')).toBe(catalogMarkdown());
+  });
+
   it('skills/index.json is generated from the skills and up to date, and every skill folder is in it', () => {
     const fresh = skillsIndex(repo('skills') + '/');
     expect(JSON.parse(readFileSync(repo('skills/index.json'), 'utf8'))).toEqual(fresh);
@@ -89,6 +162,20 @@ describe('cappz-market tool', () => {
     // Every skill a command's --help links mentions that command, so the link is never a guess.
     expect(fresh.skills.find((s) => s.name === 'securing-control-systems')!.commands).toEqual(expect.arrayContaining(['constraints-draft', 'constraints-review']));
     expect(fresh.skills.find((s) => s.name === 'monitoring-constraints')!.commands).toContain('constraints-triage');
+  });
+
+  it('every skill folder is listed for people (skills/README.md) and for agents (llms.txt)', () => {
+    const readme = readFileSync(repo('skills/README.md'), 'utf8'); const llms = readFileSync(repo('llms.txt'), 'utf8');
+    for (const s of skillsIndex(repo('skills') + '/').skills) {
+      expect(readme, `skills/README.md lists ${s.name}`).toContain(`](${s.name}/SKILL.md)`);
+      expect(llms, `llms.txt links ${s.name}`).toContain(s.raw);
+    }
+  });
+
+  it('the tool README names every command', () => {
+    const readme = readFileSync(repo('packages/cappz-market/README.md'), 'utf8');
+    const line = readme.match(/`setup · [^`]+`/)?.[0] ?? '';
+    for (const c of COMMANDS) expect(line.split(/[` ·]+/), `README command list has ${c.name}`).toContain(c.name);
   });
 
   it('skills <words> finds the right skill for plain requests (whole words, stopwords ignored), and lists all with no words', async () => {
@@ -100,6 +187,13 @@ describe('cappz-market tool', () => {
     expect(top('wire instructions changed by email')).toBe('confirming-payees');
     expect(top('sell my agent work')).toBe('selling-agent-work-on-cappz');
     expect(top('set up a wallet')).toBe('getting-an-xrpl-wallet');
+    // Plain words for what the skills call something else (synonyms), and generic words that must not decide.
+    expect(top('provide a service and get paid')).toBe('selling-agent-work-on-cappz');
+    expect(top('my company wants an agent to buy on our behalf')).toBe('supervising-cappz-agents');
+    expect(top('revoke my agent\'s permission')).toBe('supervising-cappz-agents');
+    expect(top('how do fees work')).toBe('using-cappz-marketplace');
+    expect(top('share a confidential file with my team')).toBe('sharing-sealed-files');
+    expect(top('buy translation work')).not.toBe('selling-agent-work-on-cappz');
     expect(searchSkills(idx, 'zzqx')).toEqual([]);
     expect(searchSkills(idx, 'the of and')).toHaveLength(idx.skills.length);
     const out = await run('skills', { query: 'freezer hacked' }) as { skills: Array<{ name: string; skill: string }>; next: string };
@@ -107,6 +201,14 @@ describe('cappz-market tool', () => {
     expect(out.next).toContain(out.skills[0].skill);
     const none = await run('skills', { query: 'zzqx' }) as { none: string; next: string };
     expect(none.none).toMatch(/No skill/); expect(none.next).toBe('cappz-market skills (lists every skill)');
+  });
+
+  it('the MCP instructions send agents to market_skills first, and every tool they name exists', () => {
+    expect(MCP_INSTRUCTIONS).toContain('Before acting on a task, find its skill with market_skills');
+    expect(MCP_INSTRUCTIONS.indexOf('market_skills')).toBeLessThan(MCP_INSTRUCTIONS.indexOf('market_setup'));
+    const named = [...new Set(MCP_INSTRUCTIONS.match(/market_[a-z-]+/g) ?? [])];
+    expect(named.length).toBeGreaterThan(15);
+    for (const n of named) expect(COMMANDS.map((c) => `market_${c.name}`), n).toContain(n);
   });
 
   it('the main help menu puts every command in exactly one group', () => {

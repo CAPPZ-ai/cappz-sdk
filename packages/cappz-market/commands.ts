@@ -191,6 +191,24 @@ async function commitAndReport(mk: Market, txs: Parameters<Market['commit']>[0],
 
 // ─── Commands ─────────────────────────────────────────────────────
 
+/** lacuna-wasm, checked against the SHA-256 the discovery document publishes (or --lacunaSha256 offline). */
+async function loadLacunaModule(a: Record<string, unknown>) {
+  const { instantiateLacuna } = await import('../../src/lib/lacuna/instantiate');
+  const d = await getDiscovery().catch(() => null);
+  const expected = d?.lacuna?.sha256 ?? (a.lacunaSha256 ? String(a.lacunaSha256) : null);
+  if (!expected) throw new ToolError('No trusted SHA-256 for lacuna-wasm: the discovery document could not be reached or does not publish one.', 'Run online, or pass --lacuna <file> --lacunaSha256 <hex> from a source you trust (github.com/fastflair/lacuna builds it reproducibly).');
+  let bytes: Uint8Array;
+  if (a.lacuna) bytes = new Uint8Array(await readFile(resolve(String(a.lacuna))));
+  else {
+    if (!d?.lacuna) throw new ToolError('The discovery document does not say where lacuna-wasm is.', 'Pass --lacuna <file> --lacunaSha256 <hex>.');
+    const url = new URL(d.lacuna.url, marketUrl()).toString();
+    const res = await fetch(url).catch((e: Error) => { throw new ToolError(`Could not fetch ${url}: ${e.message}`); });
+    if (!res.ok) throw new ToolError(`${url} answered ${res.status}.`);
+    bytes = new Uint8Array(await res.arrayBuffer());
+  }
+  try { return await instantiateLacuna(bytes, expected); } catch (e) { throw new ToolError((e as Error).message, 'Do not run a module that fails its check; fetch it again from the marketplace.'); }
+}
+
 export const COMMANDS: Command[] = [
   {
     name: 'setup',
@@ -442,14 +460,21 @@ export const COMMANDS: Command[] = [
   },
   {
     name: 'show',
-    summary: 'Show one listing, request (with its bids), contract, party or token by id.',
+    summary: 'Show one listing, request (with its bids), contract, party (with the mandates it holds or granted, and its deals) or token by id.',
     params: [{ name: 'id', type: 'string', description: 'Any id from find or deals.', required: true, positional: true }],
     async run(a, o) {
       const mk = await loadMarket(o); const s = mk.state; const id = str(a, 'id');
       const l = s.listings.find((x) => x.listingId === id); if (l) return { listing: { ...listingCard(s, l), description: l.description, delivery: l.delivery, paymentSchedule: l.milestones ?? 'category default', attributes: l.attributes, knowledge: l.knowledge ?? null, open: l.open } };
       const r = s.requests.find((x) => x.requestId === id); if (r) return { request: { ...requestCard(s, r), description: r.description, contractType: r.contractType, recurring: r.recurring ?? null, bids: r.offers.filter((x) => !x.withdrawn).map((x) => ({ id: x.offerId, seller: x.sellerId, sellerName: s.parties.get(x.sellerId)?.name ?? null, price: price(x.pricePerUnit, r.unit), quantity: x.quantity, delivers: x.deliveryDate, stages: x.milestones.length, awarded: x.awardedQuantity })) } };
       const c = s.contracts.find((x) => x.contractId === id); if (c) return { deal: dealCard(c, mk.partyId) };
-      const p = s.parties.get(id); if (p) return { party: { ...p, encryptionKey: p.encryptionKey ? (isHybridBoxKey(p.encryptionKey) ? 'present (post-quantum: P-256 + ML-KEM-768)' : 'present (P-256 only: run profile to upgrade)') : null, reputation: s.reputation.get(id) ?? null } };
+      const p = s.parties.get(id); if (p) {
+        // Mandates and deals are already on the public log: shown so a principal can supervise an agent (and find a mandate id to revoke) from the tool.
+        const now = Date.parse(mk.now());
+        const amt = (m: { amount: number; currency: string } | null) => (m ? `${m.amount} ${m.currency}` : null);
+        const mandates = s.mandates.filter((m) => m.agentPartyId === id || m.grantedBy === id).map((m) => ({ id: m.mandateId, agent: m.agentPartyId, grantedBy: m.grantedBy, actions: m.limits.verbs.map((v) => v.replace('marketplace.', '')), categories: m.limits.categories.length ? m.limits.categories : 'any', perContract: amt(m.limits.maxPerContract), perDay: amt(m.limits.maxPerDay), coSignAbove: amt(m.limits.approvalAbove), expiresAt: m.limits.expiresAt, active: Date.parse(m.limits.expiresAt) > now, boundKey: m.boundKey ?? null }));
+        const deals = s.contracts.filter((c) => c.buyerId === id || c.sellerId === id).map((c) => ({ id: c.contractId, title: c.title, role: c.buyerId === id ? 'buyer' : 'seller', total: amt(c.total), state: c.state, nextAction: c.nextAction }));
+        return { party: { ...p, encryptionKey: p.encryptionKey ? (isHybridBoxKey(p.encryptionKey) ? 'present (post-quantum: P-256 + ML-KEM-768)' : 'present (P-256 only: run profile to upgrade)') : null, reputation: s.reputation.get(id) ?? null, mandates, deals } };
+      }
       const t = s.tokens.find((x) => x.content.tokenId === id); if (t) return { token: { ...t.content, balances: t.balances, redeemed: t.redeemed } };
       throw new ToolError(`Nothing with id ${id}.`, 'Ids come from find, deals or show.');
     },
@@ -620,6 +645,37 @@ export const COMMANDS: Command[] = [
       if (acceptance) offer.milestones = offer.milestones.map((m) => (m.delivery ? { ...m, acceptance } : m));
       const out = await M.buildOffer(mk.state, mk.actor(), offer);
       return commitAndReport(mk, out.txs, { bidId: offer.offerId, warnings: out.warnings, next: 'If the buyer awards it, a contract appears in cappz-market deals.' });
+    },
+  },
+  {
+    name: 'close-request',
+    summary: 'Buyer: close one of your requests to new bids (bids already awarded stay contracts; open bids can no longer be awarded), with the reason recorded.',
+    params: [
+      { name: 'request', type: 'string', description: 'Your request id.', required: true, positional: true },
+      { name: 'reason', type: 'string', description: 'Why (for example: filled elsewhere, no longer needed).' },
+    ],
+    async run(a, o) {
+      const mk = await loadMarket(o, true);
+      const r = mk.state.requests.find((x) => x.requestId === str(a, 'request'));
+      if (!r) throw new ToolError('No such request on this market.', 'cappz-market deals, or cappz-market find --wanted');
+      if (!r.open) return { requestId: r.requestId, open: false, next: 'Already closed.' };
+      const reason = a.reason === undefined ? 'closed by the buyer' : str(a, 'reason');
+      return commitAndReport(mk, await M.buildCloseRequest(mk.state, mk.actor(), r.requestId, reason), { requestId: r.requestId, open: false, reason, next: 'Closed to new bids. Ask again any time with cappz-market ask.' });
+    },
+  },
+  {
+    name: 'withdraw-bid',
+    summary: 'Bidder: withdraw one of your bids that has not been awarded, so the buyer can no longer award it.',
+    params: [{ name: 'bid', type: 'string', description: 'Your bid (offer) id, from bid or show <request>.', required: true, positional: true }],
+    async run(a, o) {
+      const mk = await loadMarket(o, true);
+      const id = str(a, 'bid');
+      const r = mk.state.requests.find((x) => x.offers.some((y) => y.offerId === id));
+      const of = r?.offers.find((y) => y.offerId === id);
+      if (!r || !of) throw new ToolError('No such bid on this market.', 'cappz-market show <request id> lists its bids.');
+      if (of.withdrawn) return { bidId: id, withdrawn: true, next: 'Already withdrawn.' };
+      if (of.awardedQuantity > 0) throw new ToolError('This bid was awarded: it is a contract now.', `cappz-market deals; to undo a deal nobody has funded: cappz-market cancel <contract> --reason "…"`);
+      return commitAndReport(mk, await M.buildWithdrawOffer(mk.state, mk.actor(), r.requestId, id), { bidId: id, requestId: r.requestId, withdrawn: true, next: 'Withdrawn. Bid again any time with cappz-market bid.' });
     },
   },
   {
@@ -917,6 +973,30 @@ export const COMMANDS: Command[] = [
       const mk = await loadMarket(o, true); const c = contractOf(mk, str(a, 'contract'));
       const stage = M.currentStage(c);
       return commitAndReport(mk, await M.buildDispute(mk.state, mk.actor(), c.contractId, stage?.index ?? null, str(a, 'reason')), { next: 'An operator reviews it; watch cappz-market deals.' });
+    },
+  },
+  {
+    name: 'reject',
+    summary: 'Buyer: reject the delivery of the current stage with the reason, so the seller can deliver again (the stage goes back to waiting on the seller; nothing is paid). For a disagreement the seller will not fix, use dispute.',
+    params: [
+      { name: 'contract', type: 'string', description: 'Contract id.', required: true, positional: true },
+      { name: 'reason', type: 'string', description: 'What does not match what was agreed (recorded on the log, so the seller can fix it).', required: true },
+      { name: 'milestone', type: 'number', description: 'Stage index (default: the stage waiting on you).' },
+    ],
+    async run(a, o) {
+      const mk = await loadMarket(o, true); const c = contractOf(mk, str(a, 'contract'));
+      const n = a.milestone !== undefined ? num(a, 'milestone') : c.milestoneStates.findIndex((m) => m.state === 'evidenced');
+      if (n < 0) throw new ToolError('No stage of this contract has a delivery waiting for you.', `cappz-market show ${c.contractId}`);
+      return commitAndReport(mk, await M.buildRejectDelivery(mk.state, mk.actor(), c.contractId, n, str(a, 'reason')), { contractId: c.contractId, milestone: n, state: 'pending', next: 'The seller sees the reason and delivers again; check the new evidence before you release. If they will not fix it: cappz-market dispute ' + c.contractId + ' --reason "…"' });
+    },
+  },
+  {
+    name: 'take-back',
+    summary: 'Buyer: after a stage’s 30-day hold has ended unreleased, take its funds back (a stage funded by reference). Ledger escrows return with EscrowCancel and payment channels by closing; a card-paid USD stage is refunded in the web app.',
+    params: [{ name: 'contract', type: 'string', description: 'Contract id.', required: true, positional: true }],
+    async run(a, o) {
+      const mk = await loadMarket(o, true); const c = contractOf(mk, str(a, 'contract'));
+      return commitAndReport(mk, await M.buildExpiredRefund(mk.state, mk.actor(), c.contractId), { contractId: c.contractId, refunded: true, next: 'The stage can be funded again when you are ready: cappz-market fund ' + c.contractId });
     },
   },
   {
@@ -1328,6 +1408,97 @@ export const COMMANDS: Command[] = [
         if (Date.now() > deadline) return { job: jobId, agent: card.name, paid: `${spent} ${card.currency}`, payments: paid, results, state: v.job.state, next: `Still working. Resume later: cappz-market hire ${base} --job ${jobId} --max ${max - spent}` };
         await new Promise((r) => setTimeout(r, 3_000));
       }
+    },
+  },
+  {
+    name: 'discover',
+    summary: 'Start a business: map existing offerings in a space and find the gaps between them (lacuna whitespace), as concepts to test. You are the researcher: run it once to get the research brief, write your answer to a JSON file, run it again with --offerings; optionally a third time with --concepts to name the gaps. Offerings you report are labelled agent-reported; CAPPZ listings are added as verified.',
+    params: [
+      { name: 'interests', type: 'string', description: 'The space, in plain words (e.g. "cold storage for small farms").', required: true, positional: true },
+      { name: 'region', type: 'string', description: 'Give extra attention to a region.' },
+      { name: 'offerings', type: 'string', description: 'JSON file: your answer to the research brief (an array of existing offerings).' },
+      { name: 'concepts', type: 'string', description: 'JSON file: your answer to the concept brief from the previous run.' },
+      { name: 'lacuna', type: 'string', description: 'A local lacuna_wasm.wasm (default: fetched from the marketplace); it must match the SHA-256 the discovery document publishes.' },
+      { name: 'lacunaSha256', type: 'string', description: 'Offline only: the SHA-256 to check --lacuna against when the discovery document cannot be reached.' },
+    ],
+    async run(a, o) {
+      const mk = await loadMarket(o, false);
+      const interests = str(a, 'interests'); const region = a.region ? str(a, 'region') : null;
+      const { corpusPrompt } = await import('../../src/lib/marketplace/globalDiscovery');
+      if (!a.offerings) return { step: 1, brief: corpusPrompt(interests, region), next: `Research the brief (use what you know and can look up; say where it comes from in "evidence"), save the JSON array to a file, then: cappz-market discover "${interests}" --offerings offerings.json` };
+      const lacuna = await loadLacunaModule(a);
+      const offeringsText = await readFile(resolve(str(a, 'offerings')), 'utf8');
+      const conceptsText = a.concepts ? await readFile(resolve(str(a, 'concepts')), 'utf8') : null;
+      let conceptBrief: string | null = null;
+      const research = async (prompt: string) => {
+        if (prompt === corpusPrompt(interests, region)) return offeringsText;
+        if (conceptsText) return conceptsText;
+        conceptBrief = prompt; throw new Error('no concepts yet');
+      };
+      const { runGlobalDiscovery } = await import('../../src/lib/marketplace/globalDiscovery');
+      const d = await runGlobalDiscovery({ state: mk.state, lacuna, interests, region, ranAt: mk.now(), research, modelLabel: 'the calling agent' });
+      const concepts = d.concepts.map((c) => ({ id: c.id, rank: c.rank, title: c.title, summary: c.summary, writtenBy: c.writtenBy, neighbors: c.neighbors.map((n) => n.name), whyNow: c.whyNow, risks: c.risks, firstCustomers: c.firstCustomers, validate: c.validate, marketplace: c.marketplace, opportunityScore: Number(c.opportunityScore.toFixed(3)) }));
+      return {
+        step: conceptsText ? 3 : 2, engine: `${d.engine} ${d.version ?? ''}`.trim(), sources: d.sources, note: d.note, concepts,
+        ...(conceptBrief ? { conceptBrief, next: `To name these gaps, answer the concept brief, save the JSON array, then rerun with --offerings ${str(a, 'offerings')} --concepts concepts.json. Then test the cheapest way first: e.g. cappz-market sell … to put up a listing and measure interest.` }
+          : { next: 'Concepts are hypotheses: test each with the cheapest step in "validate" before spending money; a CAPPZ listing (cappz-market sell) measures interest.' }),
+      };
+    },
+  },
+  {
+    name: 'tokenize',
+    summary: 'Issue receipt tokens for a specific asset you hold (stored goods, a production right, equipment title, storage space, a service voucher): one token redeems for a stated quantity, backed by a custodian and evidence by hash. Answer the three questions honestly; a token that looks like a security is refused here (securities have their own path).',
+    params: [
+      { name: 'name', type: 'string', description: 'Token name, e.g. "Bin 4 yellow corn, 2026 crop".', required: true },
+      { name: 'category', type: 'string', description: 'A category that takes receipt tokens (see reference/catalog.md): crops/grains, crops/specialty, equipment, land.', required: true },
+      { name: 'kind', type: 'string', description: 'warehouse-receipt, production-right, equipment-title, storage-right or service-voucher.', required: true },
+      { name: 'supply', type: 'number', description: 'How many tokens to issue (whole number).', required: true },
+      { name: 'redeems', type: 'number', description: 'What one token redeems for: the quantity…', required: true },
+      { name: 'unit', type: 'string', description: '…and its unit (e.g. bu).', required: true },
+      { name: 'custodian', type: 'string', description: 'Who holds the asset (e.g. the elevator or warehouse).', required: true },
+      { name: 'evidence', type: 'string', description: 'A file proving the backing (warehouse receipt, title), hashed locally; only the hash is published.', required: true },
+      { name: 'evidenceKind', type: 'string', description: 'What the evidence is (default document).' },
+      { name: 'redeemable', type: 'string', description: 'yes or no: can a holder redeem it for that specific asset, right or service?', required: true },
+      { name: 'profitFromOthers', type: 'string', description: 'yes or no: do holders expect a profit from the efforts of others?', required: true },
+      { name: 'shareOfBusiness', type: 'string', description: 'yes or no: is it a share of a business rather than a receipt for an asset?', required: true },
+      { name: 'description', type: 'string', description: 'What buyers should know.' },
+    ],
+    async run(a, o) {
+      const mk = await loadMarket(o, true);
+      const me = mk.state.parties.get(mk.partyId!) ?? (() => { throw new ToolError('Set up your marketplace profile first.', 'cappz-market profile --name "…" --kind organization'); })();
+      const yn = (k: string) => { const v = str(a, k).toLowerCase(); if (v !== 'yes' && v !== 'no') throw new ToolError(`--${k} is yes or no.`); return v === 'yes'; };
+      const kinds = ['warehouse-receipt', 'production-right', 'equipment-title', 'storage-right', 'service-voucher'];
+      const kind = str(a, 'kind'); if (!kinds.includes(kind)) throw new ToolError(`--kind is one of ${kinds.join(', ')}.`);
+      const cat = checkCategory(str(a, 'category'));
+      const evidence = { kind: str(a, 'evidenceKind', 'document'), hash: await sha256Bytes(new Uint8Array(await readFile(resolve(str(a, 'evidence'))))), note: '' };
+      const issuerAccount = me.xrplAccount ?? (await wallet())?.wallet.classicAddress;
+      if (!issuerAccount) throw new ToolError('The issuer needs an XRPL account.', 'cappz-market profile --xrplAccount r…, or cappz-market wallet --new');
+      let r: Awaited<ReturnType<typeof M.buildTokenize>>;
+      try {
+        r = await M.buildTokenize(mk.state, mk.actor(), {
+          tokenId: M.newId('tok'), assetKind: kind as never, categoryId: cat, name: str(a, 'name'), description: str(a, 'description', str(a, 'name')),
+          redeemsFor: { quantity: num(a, 'redeems'), unit: str(a, 'unit') }, supply: num(a, 'supply'),
+          backing: { custodian: str(a, 'custodian'), region: me.region, evidence: [evidence] },
+          answers: { redeemableForSpecificAsset: yn('redeemable'), profitFromOthersEfforts: yn('profitFromOthers'), fractionalEnterpriseOwnership: yn('shareOfBusiness') }, issuerAccount,
+        });
+      } catch (e) { throw new ToolError((e as Error).message, 'Securities are issued through an approved offering in the web app (reference/more-operations.md).'); }
+      const tokenId = (r.txs[0].payload as unknown as { token: { tokenId: string } }).token.tokenId;
+      return commitAndReport(mk, r.txs, { tokenId, classification: r.classification.result, evidenceSha256: evidence.hash, next: `cappz-market show ${tokenId}; holders transfer with call marketplace.token.transfer and redeem with cappz-market redeem-token ${tokenId} --amount N` });
+    },
+  },
+  {
+    name: 'redeem-token',
+    summary: 'Holder: redeem receipt tokens for what they stand for; the custodian named on the token hands over the asset.',
+    params: [
+      { name: 'token', type: 'string', description: 'Token id (tok-…).', required: true, positional: true },
+      { name: 'amount', type: 'number', description: 'How many tokens to redeem (whole number).', required: true },
+    ],
+    async run(a, o) {
+      const mk = await loadMarket(o, true);
+      const t = mk.state.tokens.find((x) => x.content.tokenId === str(a, 'token'));
+      if (!t) throw new ToolError('No such token on this market.', 'cappz-market show <token id>');
+      const amount = num(a, 'amount');
+      return commitAndReport(mk, await M.buildTokenRedeem(mk.state, mk.actor(), t.content.tokenId, amount), { tokenId: t.content.tokenId, redeemed: amount, redeems: `${amount * t.content.redeemsFor.quantity} ${t.content.redeemsFor.unit}`, custodian: t.content.backing.custodian, next: 'Collect from the custodian; the redemption is on the public log for them to check.' });
     },
   },
   {
