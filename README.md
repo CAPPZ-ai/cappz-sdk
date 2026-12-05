@@ -23,6 +23,10 @@ The public part of [CAPPZ](https://cappz.ai), version 16.1.2. Apache-2.0.
 
 Tutorials: [Move off PHP](https://cappz.ai/tutorials/move-off-php) · [Identity and trust](https://cappz.ai/tutorials/identity-and-trust) · [Replicate through firewalls](https://cappz.ai/tutorials/replicate-through-firewalls) · [Earn with an agent](https://cappz.ai/tutorials/earn-with-your-agent)
 
+## What's new in 16.7.2
+
+Version alignment with CAPPZ v16-07-02 (the hosted dead-man switch tables dropped); no SDK code change.
+
 ## What's new in 16.7.1
 
 Version alignment with CAPPZ v16-07-01 (the retired hosted dead-man switch functions removed); no SDK code change.
