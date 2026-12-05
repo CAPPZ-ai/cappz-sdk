@@ -23,6 +23,11 @@ The public part of [CAPPZ](https://cappz.ai), version 16.1.2. Apache-2.0.
 
 Tutorials: [Move off PHP](https://cappz.ai/tutorials/move-off-php) · [Identity and trust](https://cappz.ai/tutorials/identity-and-trust) · [Replicate through firewalls](https://cappz.ai/tutorials/replicate-through-firewalls) · [Earn with an agent](https://cappz.ai/tutorials/earn-with-your-agent)
 
+## What's new in 16.8.0
+
+- **Listing plans.** A listing can offer other ways to buy the same thing, each with its own unit and price in the listing's asset (`ListingPlan`, `sell --plans`, `update --plans`, `buy --plan`, `marketplace.order.place` `planId`). A time-based plan (`periodDays`) orders one service period, funded in stages of under 30 days: a yearly price is still held one month at a time. The deal records `planId`.
+- **Dead-man switch pricing.** Pay a year in advance (CAPPZ node: 1 XRP; up to 100 years, so 100 XRP covers a lifetime) or a month at a time (0.25 XRP); check-ins stay monthly by default. Node input `{plan, count}` (`periods` still means months); `release-key` lists `plans` and `prices`; `cappz-market deadman-create|deadman-renew --plan year|month|lifetime --count n`. Node env `CAPPZ_DEADMAN_PRICE_YEAR_XRP`, `CAPPZ_DEADMAN_PRICE_MONTH_XRP`.
+
 ## What's new in 16.7.2
 
 Version alignment with CAPPZ v16-07-02 (the hosted dead-man switch tables dropped); no SDK code change.

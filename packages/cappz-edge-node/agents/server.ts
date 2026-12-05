@@ -142,7 +142,9 @@ const XML_VALIDATE_PRICE = Number(env('CAPPZ_XML_VALIDATE_PRICE_XRP', '0.05'));
 const VAULT_RECONCILE_MS = Number(env('CAPPZ_VAULT_RECONCILE_SECONDS', '600')) * 1000;
 // 16.7.0 — dead-man switch: release keys derived from CAPPZ_DEADMAN_SECRET (unset → not offered). Back it up.
 const DEADMAN_SECRET = env('CAPPZ_DEADMAN_SECRET');
-const DEADMAN_PRICE = Number(env('CAPPZ_DEADMAN_PRICE_XRP', '1'));
+// 16.8.0: a year paid in advance or a month at a time (CAPPZ_DEADMAN_PRICE_XRP, per 30 days before 16.8.0, is no longer read).
+const DEADMAN_PRICES = { year: Number(env('CAPPZ_DEADMAN_PRICE_YEAR_XRP', '1')), month: Number(env('CAPPZ_DEADMAN_PRICE_MONTH_XRP', '0.25')) };
+if (Deno.env.get('CAPPZ_DEADMAN_PRICE_XRP')) console.warn('[agents] CAPPZ_DEADMAN_PRICE_XRP is no longer read: set CAPPZ_DEADMAN_PRICE_YEAR_XRP and CAPPZ_DEADMAN_PRICE_MONTH_XRP.');
 const DEADMAN_POLL_MS = Number(env('CAPPZ_DEADMAN_POLL_SECONDS', '300')) * 1000;
 const DEADMAN_MAX_CONTENT = Number(env('CAPPZ_DEADMAN_MAX_CONTENT_KB', '4096')) * 1024;
 // Optional email alerts (the operator's own provider key on this node; alerts never carry a key or the file).
@@ -733,7 +735,7 @@ const xmlValidate = await createXmlValidate({
 // ─── Agent 9: dead-man switch (deadmanServer.ts; pay per 30 days; check-ins are the owner's own XRPL transactions) ─
 const deadman = DEADMAN_SECRET ? await createDeadman({
   network: NETWORK, payTo: PAY_TO, pow: POW, publicBase: PUBLIC_BASE, nodeKeyHex: key.publicKeyHex, dataDir: `${DATA}/deadman`,
-  secret: DEADMAN_SECRET, pricePerPeriod: DEADMAN_PRICE, maxContentBytes: DEADMAN_MAX_CONTENT, pollMs: DEADMAN_POLL_MS,
+  secret: DEADMAN_SECRET, prices: DEADMAN_PRICES, maxContentBytes: DEADMAN_MAX_CONTENT, pollMs: DEADMAN_POLL_MS,
   ledger: (method, params) => xrplRpc(NETWORK, method, params) as never, fileJobStore, signed, evidenceFor, verifyHow: VERIFY_HOW, json, cors: CORS,
   claimPage: DEADMAN_CLAIM_PAGE,
   ...(DEADMAN_EMAIL_URL && DEADMAN_EMAIL_KEY && DEADMAN_EMAIL_FROM ? { email: { send: async (to: string[], subject: string, text: string) => {
@@ -787,7 +789,7 @@ const AGENTS: Record<string, { agent: PaidAgent; howToUse: string; validate: (in
   } } : {}),
   ...(deadman ? { deadman: {
     agent: deadman.agent,
-    howToUse: `cappz-market deadman-create --node ${PUBLIC_BASE} --trustees trustees.json --threshold 2 --check-in-days 30 --grace-days 7 --content letter.pdf (builds and seals on your computer, pays ${DEADMAN_PRICE} XRP per 30 days, arms with a transaction from your wallet). Check in: cappz-market deadman-checkin --switch <id>. Free: GET ${PUBLIC_BASE}/deadman/release-key/<switchId>, GET ${PUBLIC_BASE}/deadman/switches/<switchId>[/release|/content]. Client: @cappz/sdk/deadman.`,
+    howToUse: `cappz-market deadman-create --node ${PUBLIC_BASE} --trustees trustees.json --threshold 2 --check-in-days 30 --grace-days 7 --content letter.pdf (builds and seals on your computer, pays ${DEADMAN_PRICES.year} XRP a year in advance, or --plan month at ${DEADMAN_PRICES.month} XRP a month, or --plan lifetime, arms with a transaction from your wallet). Check in: cappz-market deadman-checkin --switch <id>. Free: GET ${PUBLIC_BASE}/deadman/release-key/<switchId>, GET ${PUBLIC_BASE}/deadman/switches/<switchId>[/release|/content]. Client: @cappz/sdk/deadman.`,
     validate: (i) => deadmanInputProblem(i, NETWORK),
     check: (i) => deadman.check(i),
   } } : {}),
@@ -813,7 +815,7 @@ const VARS = docVars({
   timestampPrice: TIMESTAMP_PRICE, webhookPrice: WEBHOOK_PRICE, webhookDays: WEBHOOK_DAYS,
   drawPrice: DRAW_PRICE, drawMaxDays: DRAW_MAX_DAYS, drawMinLeadSeconds: DRAW_MIN_LEAD_MS / 1000,
   vaultCheckPrice: VAULT_CHECK_PRICE, vaultGuardPrice: VAULT_GUARD_PRICE, vaultGuardDays: VAULT_GUARD_DAYS,
-  keyExposurePrice: KEY_EXPOSURE_PRICE, xmlValidatePrice: XML_VALIDATE_PRICE, deadmanPrice: DEADMAN_PRICE,
+  keyExposurePrice: KEY_EXPOSURE_PRICE, xmlValidatePrice: XML_VALIDATE_PRICE, deadmanPrice: DEADMAN_PRICES.year, deadmanMonthPrice: DEADMAN_PRICES.month,
   sealedPricePerGb: SEALED_PRICE, sealedDays: SEALED_SETTINGS.days, sealedGraceDays: SEALED_SETTINGS.graceDays,
   sealedMaxGb: SEALED_SETTINGS.maxGb, sealedMaxObjectMb: SEALED_SETTINGS.maxObjectBytes / 1024 ** 2,
   peerBase: env('CAPPZ_AGENT_PEER_BASE', '')!.replace(/\/+$/, ''),

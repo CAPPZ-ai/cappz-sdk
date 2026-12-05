@@ -11,7 +11,8 @@ import { categoryOf } from './catalog';
 import { MAX_STAGE_DAYS, stageAmountsUnits } from './stageMath';
 import type { ContractView } from './types';
 import { acceptanceProblems, acceptanceHash, type AcceptanceSpec } from './acceptance';
-import type { MandateContent, MilestonePlan, MilestoneTerm, Money, SupplyOfferContent, SupplyRequestContent, TokenClassification } from './types';
+import { assetLabel } from './paymentAssets';
+import type { ListingContent, MandateContent, MilestonePlan, MilestoneTerm, Money, SupplyOfferContent, SupplyRequestContent, TokenClassification } from './types';
 
 export class MarketRuleError extends Error {}
 const fail = (msg: string): never => { throw new MarketRuleError(msg); };
@@ -207,4 +208,36 @@ export function subcontractGate(contracts: readonly ContractView[], c: ContractV
   if (!pm) return `The parent contract has no milestone ${serves}.`;
   if (pm.state !== 'released') return `Stage “${c.milestones[milestone].label}” is funded after the parent milestone “${parent.milestones[serves].label}” is released (it is ${pm.state}): the main contractor pays from what the parent releases.`;
   return null;
+}
+
+// ─── 16.8.0: listing plans ───────────────────────────────────────
+
+/** Most days of service one plan order covers: a deal's stages are funded one 30-day hold at a time, so a year is about 13 stages. */
+export const MAX_PLAN_ORDER_DAYS = 366;
+const PLAN_ID = /^[a-z0-9][a-z0-9-]{0,23}$/;
+
+/** 16.8.0: a listing's plans are valid — distinct ids, a unit and a price in the listing's asset, sensible periods. */
+export function checkListingPlans(l: Pick<ListingContent, 'plans' | 'pricePerUnit' | 'metered' | 'periodDays' | 'milestones'>): void {
+  if (l.periodDays !== undefined && !(Number.isInteger(l.periodDays) && l.periodDays >= 1 && l.periodDays <= 36_500)) fail('periodDays is a whole number of days, 1 to 36500.');
+  if (!l.plans?.length) return;
+  if (l.metered) fail('A metered listing has no plans: the buyer pays as the service is used.');
+  if (l.milestones) fail('A listing with plans uses no custom payment schedule: each plan order is one service period, funded in stages of under 30 days.');
+  if (l.plans.length > 6) fail('Up to 6 plans.');
+  const ids = new Set<string>();
+  for (const p of l.plans) {
+    if (!PLAN_ID.test(p.id ?? '')) fail('A plan id is 1–24 lowercase letters, digits or -, e.g. "month".');
+    if (ids.has(p.id)) fail(`Two plans are called "${p.id}".`); ids.add(p.id);
+    if (!p.label?.trim() || !p.unit?.trim()) fail(`Plan "${p.id}" needs a label and a unit.`);
+    if (!(p.pricePerUnit?.amount > 0)) fail(`Plan "${p.id}": price must be more than zero.`);
+    if (p.pricePerUnit.currency !== l.pricePerUnit.currency) fail(`Plan "${p.id}" is priced in ${assetLabel(p.pricePerUnit.currency)}; every plan uses the listing's asset (${assetLabel(l.pricePerUnit.currency)}).`);
+    if (p.periodDays !== undefined && !(Number.isInteger(p.periodDays) && p.periodDays >= 1 && p.periodDays <= 36_500)) fail(`Plan "${p.id}": periodDays is a whole number of days, 1 to 36500.`);
+    if (p.maxQuantity !== undefined && !(Number.isInteger(p.maxQuantity) && p.maxQuantity >= 1)) fail(`Plan "${p.id}": maxQuantity is a whole number, 1 or more.`);
+  }
+}
+
+/** The unit, price and period an order on `planId` uses (the listing's own when absent). */
+export function planTerms(l: Pick<ListingContent, 'plans' | 'unit' | 'pricePerUnit' | 'periodDays'>, planId?: string): { planId?: string; unit: string; pricePerUnit: Money; periodDays?: number; maxQuantity?: number } {
+  if (!planId) return { unit: l.unit, pricePerUnit: l.pricePerUnit, ...(l.periodDays ? { periodDays: l.periodDays } : {}) };
+  const p = l.plans?.find((x) => x.id === planId) ?? fail(`This listing has no plan "${planId}"${l.plans?.length ? ` (plans: ${l.plans.map((x) => x.id).join(', ')})` : ''}.`);
+  return { planId: p.id, unit: p.unit, pricePerUnit: p.pricePerUnit, ...(p.periodDays ? { periodDays: p.periodDays } : {}), ...(p.maxQuantity ? { maxQuantity: p.maxQuantity } : {}) };
 }

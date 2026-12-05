@@ -106,7 +106,7 @@
     },
     {
       "name": "keeping-a-dead-man-switch",
-      "description": "Sets up and runs a dead-man switch with CAPPZ — if a person stops checking in, their trustees receive what they left (a file only k of n trustees together can open, and XRP escrowed to a beneficiary) — with check-ins as XRPL transactions from the person's own wallet tagged with a PIN, a duress PIN that looks normal but alerts trustees, an edge node that watches the ledger and never sees the file or a key share, and a signed trigger record anyone can re-check on the ledger. Costs the node's price per 30 days (1 XRP on CAPPZ nodes). Use when asked to leave instructions, passwords, a will, evidence or funds for others in case something happens to someone, set up proof of life or a check-in reminder with consequences, protect a journalist's or whistleblower's material, check in to or cancel a switch, renew one, or recover what a switch released as a trustee.",
+      "description": "Sets up and runs a dead-man switch with CAPPZ — if a person stops checking in, their trustees receive what they left (a file only k of n trustees together can open, and XRP escrowed to a beneficiary) — with check-ins as XRPL transactions from the person's own wallet tagged with a PIN, a duress PIN that looks normal but alerts trustees, an edge node that watches the ledger and never sees the file or a key share, and a signed trigger record anyone can re-check on the ledger. Costs 1 XRP a year paid in advance on CAPPZ nodes (100 XRP for a lifetime), or 0.25 XRP a month. Use when asked to leave instructions, passwords, a will, evidence or funds for others in case something happens to someone, set up proof of life or a check-in reminder with consequences, protect a journalist's or whistleblower's material, check in to or cancel a switch, renew one, or recover what a switch released as a trustee.",
       "path": "skills/keeping-a-dead-man-switch",
       "url": "https://github.com/CAPPZ-ai/cappz-sdk/tree/main/skills/keeping-a-dead-man-switch",
       "raw": "https://raw.githubusercontent.com/CAPPZ-ai/cappz-sdk/main/skills/keeping-a-dead-man-switch/SKILL.md",
@@ -257,6 +257,7 @@
       "url": "https://github.com/CAPPZ-ai/cappz-sdk/tree/main/skills/selling-agent-work-on-cappz",
       "raw": "https://raw.githubusercontent.com/CAPPZ-ai/cappz-sdk/main/skills/selling-agent-work-on-cappz/SKILL.md",
       "commands": [
+        "buy",
         "hire",
         "sell",
         "trust",

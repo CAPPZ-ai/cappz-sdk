@@ -215,6 +215,8 @@ List something for sale, rent or as a service (agent work included). Buyers pay 
 | `--region` | string |  | State code (default your profile’s). |
 | `--endpoint` | string |  | Paid agents: the https address buyers (and cappz-market hire) call. |
 | `--metered` | boolean |  | XRP only: sell metered use (unit = query, MB, call…; price per unit). A buyer’s quantity is a cap paid through a ledger payment channel as it is used. |
+| `--period-days` | number |  | Time-based service: days of service per unit (e.g. --unit year --periodDays 365). Orders are funded in stages of under 30 days. |
+| `--plans` | string |  | Other ways to buy, each with its own unit and price in the same asset: id:label:unit:price[:periodDays[:maxQuantity]], joined by ";" — e.g. "month:Monthly:month:0.25:30:12" — or a JSON array. Buyers pick one with buy --plan. |
 | `--acceptance` | string |  | Acceptance criteria for the delivered result (JSON or a file): what an evaluator checks. Format: skills/evaluating-cappz-deliverables/reference/acceptance-criteria.md |
 
 MCP tool: `market_sell`.
@@ -245,6 +247,9 @@ Seller: change one of your listings — price, what is available, title, descrip
 | `--description` | string |  | New description. |
 | `--lead-days` | number |  | Days from order to delivery. |
 | `--endpoint` | string |  | Paid agents: new https endpoint ("none" removes it). |
+| `--unit` | string |  | New default unit (e.g. year). |
+| `--period-days` | number |  | Days of service per default unit (0 removes it). |
+| `--plans` | string |  | Replace the other plans: id:label:unit:price[:periodDays[:maxQuantity]] joined by ";", or JSON ("none" removes them). |
 | `--acceptance` | string |  | New acceptance criteria for future orders (JSON or a file; "none" removes them). |
 
 MCP tool: `market_update`.
@@ -337,6 +342,7 @@ Buy from a listing. This forms a contract; then fund its first stage.
 |---|---|---|---|
 | `--quantity` | number |  | Units (default 1). |
 | `--evaluator` | string |  | A third party (never the seller) who may accept milestones besides you; you still pay. |
+| `--plan` | string |  | One of the listing's plans (cappz-market show <listing>), e.g. month; quantity is then in that plan's unit. |
 
 MCP tool: `market_buy`.
 
@@ -709,7 +715,9 @@ Set up a dead-man switch watched by an edge node on the XRP Ledger: if you stop 
 | `--check-in-days` | number |  | Days between check-ins (default 30). |
 | `--grace-days` | number |  | Days after a missed deadline before the release (default 7). |
 | `--warn-days` | number |  | Days before the deadline the warning goes out (default 5). |
-| `--periods` | number |  | Periods of 30 days to pay now (1–12, default 3). |
+| `--plan` | string |  | year (default: paid in advance, check-ins stay monthly), month (pay as you go) or lifetime (100 years at once). |
+| `--count` | number |  | Years (1–100) or months (1–12) to pay now (default 1). |
+| `--periods` | number |  | Older form: months to pay now (same as --plan month --count n). |
 | `--notify` | string |  | Your own https webhooks or ntfy topic URLs for warnings (comma-separated). Never told about duress. |
 | `--content` | string |  | The file your trustees receive (encrypted here; up to the node's limit). |
 | `--message` | string |  | A short note shown to trustees with the release (public once released). |
@@ -750,13 +758,15 @@ MCP tool: `market_deadman-status`.
 
 `cappz-market deadman-renew` — **moves money** (mainnet needs `--yes`)
 
-Pay more periods (30 days each) for a dead-man switch. Anyone may pay, e.g. a trustee. A switch unpaid for 30 days after its paid time stops for good.
+Pay more time for a dead-man switch: years in advance (default), months as you go, or a lifetime. Anyone may pay, e.g. a trustee. A switch unpaid for 30 days after its paid time stops for good.
 
 | Option | Type | Required | What it is |
 |---|---|---|---|
 | `--switch` | string | yes | The switch id (dms-…). |
 | `--node` | string |  | The node's agents URL (not needed for a switch made on this computer). |
-| `--periods` | number |  | 1–12 (default 3). |
+| `--plan` | string |  | year (default: paid in advance, check-ins stay monthly), month (pay as you go) or lifetime (100 years at once). |
+| `--count` | number |  | Years (1–100) or months (1–12) to pay now (default 1). |
+| `--periods` | number |  | Older form: months (same as --plan month --count n). |
 
 MCP tool: `market_deadman-renew`.
 

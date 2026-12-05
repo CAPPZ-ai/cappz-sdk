@@ -46,7 +46,7 @@ Deno.test('dead-man switch: arm, reject a wrong PIN, alert on duress, trigger, r
   const posts: Array<{ url: string; body: string }> = [];
   const dm = await createDeadman({
     network: 'testnet', payTo: 'rN7n7otQDd6FczFgLdSqtcsAUxDkw6fzRH', pow: 'rN7n7otQDd6FczFgLdSqtcsAUxDkw6fzRH', publicBase: 'https://node.test/agents', nodeKeyHex: 'ab'.repeat(32),
-    dataDir: dir, secret: 'test-secret-0123456789-0123456789-abcdef', pricePerPeriod: 1, maxContentBytes: 1024 * 1024, pollMs: 0,
+    dataDir: dir, secret: 'test-secret-0123456789-0123456789-abcdef', prices: { year: 1, month: 0.25 }, maxContentBytes: 1024 * 1024, pollMs: 0,
     ledger: ledger as never, fileJobStore: async (d) => (stores[d] ??= memoryStore()),
     signed: async (eventType, targetAddress, payload) => ({ eventType, targetAddress, payload, txHash: crypto.randomUUID() }),
     evidenceFor: () => ({}), verifyHow: 'test', json, cors: {},
@@ -73,8 +73,16 @@ Deno.test('dead-man switch: arm, reject a wrong PIN, alert on duress, trigger, r
   });
   eq(await dm.check({ policy: { ...built.policy, node: { ...rk.node, releaseKey: 'ab'.repeat(65) } } }) !== null, true, 'a policy sealed to another key is refused');
   eq(await dm.check({ policy: built.policy, periods: 2 }), null, 'the policy is accepted');
-  const { job } = await dm.agent.openJob({ policy: built.policy, periods: 2 });
-  eq(job.terms.price, 2, 'priced per period');
+  eq(await dm.check({ policy: built.policy, plan: 'year', count: 101 }) !== null, true, 'at most 100 years at once');
+  eq(await dm.check({ policy: built.policy, plan: 'month', count: 13 }) !== null, true, 'at most 12 months at once');
+  eq(await dm.check({ policy: built.policy, plan: 'week' }) !== null, true, 'only month or year');
+  eq((await dm.agent.openJob({ policy: built.policy, periods: 2 })).job.terms.price, 0.5, 'older clients: periods are months, at the month price');
+  eq((await dm.agent.openJob({ policy: built.policy, plan: 'month', count: 3 })).job.terms.price, 0.75, '0.25 XRP a month');
+  eq((await dm.agent.openJob({ policy: built.policy, plan: 'year', count: 100 })).job.terms.price, 100, 'a lifetime: 100 years for 100 XRP');
+  const offer = await (await route(`/agents/deadman/release-key/${switchId}`)).json() as { prices: { year: number; month: number }; plans: Array<{ id: string; days: number; maxCount: number }>; pricePerPeriod: number };
+  eq(JSON.stringify([offer.prices, offer.plans.map((p) => [p.id, p.days, p.maxCount]), offer.pricePerPeriod]), JSON.stringify([{ year: 1, month: 0.25 }, [['month', 30, 12], ['year', 365, 100]], 0.25]), 'the node lists both plans');
+  const { job } = await dm.agent.openJob({ policy: built.policy, plan: 'year', count: 1 });
+  eq(job.terms.price, 1, '1 XRP a year, paid in advance');
   eq((await route(`/agents/deadman/switches/${switchId}`)).status, 404, 'unpaid: no switch');
   await stores[`${dir}/jobs`].append({ type: 'StagePaid', jobId: job.jobId, at: new Date(t0).toISOString(), stage: 0, txHash: 'P'.repeat(64), delivered: '2' });
   eq(await dm.check({ policy: built.policy }) !== null, true, 'one policy per switch');

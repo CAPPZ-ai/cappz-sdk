@@ -6,6 +6,7 @@ import {
   pinKey, policyProblem, preimageCondition, recoverContent, releaseKeyFor, releaseOf, sealShareFor, openSharedShare,
   escrowFinishTransaction, LAPSE_GRACE_DAYS, type DeadmanEvent,
   handoverTransaction, handoverBlobProblem, handoverHealth, burnTicketTransaction, newInheritanceCode, heirKeyFromCode, openContacts, isHybridKeyHex,
+  deadmanPaymentOf, deadmanPaymentProblem, deadmanPriceOf, paidDaysOf, LIFETIME_YEARS,
 } from '../lib/deadman/deadmanSwitch';
 import { Wallet } from 'xrpl';
 import { generateBoxKeyPair, boxPublicKeyHex } from '../lib/crypto/sealedBox';
@@ -198,5 +199,27 @@ describe('16.7.0 inheritance: account handover on a Ticket, heir codes, quantum-
     const own = await releaseOf(built.policy, (await releaseKeyFor(SECRET, 'testnet', built.policy.switchId)).privateKey);
     const s1 = await openShare(own, 't1', t[0].privateKey);
     expect(() => sealShareFor(s1, boxPublicKeyHex(classic.publicKey).publicKey)).toThrow(/quantum-safe/);
+  });
+});
+
+describe('16.8.0 paying for a switch: a year in advance, a month at a time, or a lifetime', () => {
+  const prices = { year: 1, month: 0.25 };
+  it('prices and paid days per plan; the older periods input means months', () => {
+    expect(deadmanPaymentOf({})).toEqual({ plan: 'month', count: 1 });
+    expect(deadmanPaymentOf({ periods: 3 })).toEqual({ plan: 'month', count: 3 });
+    expect(deadmanPaymentOf({ plan: 'year' })).toEqual({ plan: 'year', count: 1 });
+    expect(deadmanPriceOf(prices, { plan: 'year', count: 1 })).toBe(1);
+    expect(deadmanPriceOf(prices, { plan: 'year', count: LIFETIME_YEARS })).toBe(100);
+    expect(deadmanPriceOf(prices, { plan: 'month', count: 12 })).toBe(3);
+    expect(paidDaysOf({ plan: 'year', count: 2 })).toBe(730);
+    expect(paidDaysOf({ plan: 'month', count: 1 })).toBe(30);
+  });
+  it('refuses counts beyond each plan and unknown plans', () => {
+    expect(deadmanPaymentProblem({ plan: 'year', count: 100 })).toBeNull();
+    expect(deadmanPaymentProblem({ plan: 'year', count: 101 })).toMatch(/1 to 100/);
+    expect(deadmanPaymentProblem({ plan: 'month', count: 13 })).toMatch(/1 to 12/);
+    expect(deadmanPaymentProblem({ plan: 'week' })).toMatch(/month.*year/);
+    expect(deadmanPaymentProblem({ plan: 'year', periods: 2 })).toMatch(/not both/);
+    expect(deadmanPaymentProblem({ periods: 0 })).toMatch(/periods/);
   });
 });

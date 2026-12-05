@@ -105,6 +105,7 @@ Buy progress:
 ```bash
 cappz-market find "translation to Spanish" --category agents
 cappz-market buy l-3f2a… --quantity 1
+cappz-market buy l-3f2a… --plan month --quantity 3   # a listing with plans (show lists them)
 cappz-market fund ct-9c1d…
 cappz-market deals            # waits on you? nextAction says what
 cappz-market watch            # only what is new and waits on you; exits 1 if anything does

@@ -16,7 +16,8 @@
  * them; contracts already formed keep their terms.
  */
 import type { MarketState, ListingView } from './replay';
-import type { ListingContent } from './types';
+import type { ListingContent, ListingPlan, Money } from './types';
+import { checkListingPlans } from './rules';
 import { milestonePlanPresets } from './rules';
 import { acceptanceProblems, type AcceptanceSpec } from './acceptance';
 
@@ -57,7 +58,39 @@ export interface ListingChanges {
   endpoint?: string | null;
   /** New acceptance criteria for future orders (null removes them). */
   acceptance?: AcceptanceSpec | null;
+  /** 16.8.0: the default unit (e.g. year). */
+  unit?: string;
+  /** 16.8.0: days of service per default unit (null removes it). */
+  periodDays?: number | null;
+  /** 16.8.0: other plans (null removes them all). */
+  plans?: ListingPlan[] | null;
 }
+
+/**
+ * 16.8.0: plans from text. JSON (an array of ListingPlan without the currency, which is the listing's) or the short
+ * form `id:label:unit:price[:periodDays[:maxQuantity]]`, several joined by `;` — e.g.
+ * `month:Monthly:month:0.25:30:12`. Labels may not contain `:` or `;` in the short form. Pure; throws on bad input.
+ */
+export function parseListingPlans(text: string, currency: Money['currency']): ListingPlan[] {
+  const t = text.trim();
+  const raw: Array<Record<string, unknown>> = t.startsWith('[')
+    ? JSON.parse(t)
+    : t.split(';').map((x) => x.trim()).filter(Boolean).map((x) => {
+      const f = x.split(':').map((y) => y.trim());
+      if (f.length < 4 || f.length > 6) throw new Error(`"${x}": a plan is id:label:unit:price[:periodDays[:maxQuantity]].`);
+      return { id: f[0], label: f[1], unit: f[2], price: Number(f[3]), ...(f[4] ? { periodDays: Number(f[4]) } : {}), ...(f[5] ? { maxQuantity: Number(f[5]) } : {}) };
+    });
+  if (!Array.isArray(raw)) throw new Error('Plans must be a list.');
+  return raw.map((r) => {
+    const amount = Number((r.pricePerUnit as Money | undefined)?.amount ?? r.price);
+    if (!(amount > 0)) throw new Error(`Plan "${String(r.id)}": price must be more than zero.`);
+    return { id: String(r.id ?? ''), label: String(r.label ?? ''), unit: String(r.unit ?? ''), pricePerUnit: { amount, currency },
+      ...(r.periodDays !== undefined ? { periodDays: Number(r.periodDays) } : {}), ...(r.maxQuantity !== undefined ? { maxQuantity: Number(r.maxQuantity) } : {}) };
+  });
+}
+
+/** One line per plan for people: "Monthly: 0.25 XRP per month (30 days)". */
+export const describePlans = (l: Pick<ListingContent, 'plans'>) => (l.plans ?? []).map((p) => `${p.label}: ${p.pricePerUnit.amount} ${p.pricePerUnit.currency} per ${p.unit}${p.periodDays ? ` (${p.periodDays} days)` : ''}${p.maxQuantity ? `, up to ${p.maxQuantity} per order` : ''} — order with --plan ${p.id}`);
 
 /** The plan for a change: the amended content (null when only availability changes) and the inventory delta. Throws a plain refusal for anything the market would refuse. Pure. */
 export function planListingChange(l: ListingView, ch: ListingChanges): { amend: ListingContent | null; inventoryDelta: number } {
@@ -88,6 +121,13 @@ export function planListingChange(l: ListingView, ch: ListingChanges): { amend: 
       next.milestones = plan.map((m, i) => (m.delivery || i === plan.length - 1 ? { ...m, acceptance: ch.acceptance! } : m));
     }
   }
+  if (ch.unit !== undefined) { if (!ch.unit.trim()) throw new Error('A unit cannot be empty.'); next.unit = ch.unit.trim(); }
+  if (ch.periodDays !== undefined) { if (ch.periodDays === null) delete next.periodDays; else next.periodDays = ch.periodDays; }
+  if (ch.plans !== undefined) {
+    if (ch.plans === null || !ch.plans.length) delete next.plans;
+    else next.plans = ch.plans.map((p) => ({ ...p, pricePerUnit: { ...p.pricePerUnit, currency: next.pricePerUnit.currency } }));
+  }
+  try { checkListingPlans(next); } catch (e) { throw new Error((e as Error).message); }
   const contentChanged = Object.keys(ch).some((k) => k !== 'available' && ch[k as keyof ListingChanges] !== undefined);
   return { amend: contentChanged ? next : null, inventoryDelta };
 }

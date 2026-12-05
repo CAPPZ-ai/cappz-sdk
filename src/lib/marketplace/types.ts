@@ -71,6 +71,23 @@ export type { Currency, RailId } from './paymentAssets';
 /** An amount in one payment asset; `currency` is the asset's code (paymentAssets.ts), the value written on the public log. */
 export interface Money { amount: number; currency: Currency }
 
+/**
+ * 16.8.0: another way to buy the same listing — its own unit and price, e.g. "0.25 XRP per month" beside the
+ * listing's "1 XRP per year". `periodDays` marks a time-based plan (service for that many days per unit); an order on
+ * it is one service step split into stages of under 30 days, so a yearly price is still funded month by month
+ * (holds are limited to a 30-day billing cycle). Without `periodDays` the plan is just another unit and price.
+ */
+export interface ListingPlan {
+  /** Short id an order names (letters, digits, -), e.g. `month`, `year`. */
+  id: string;
+  label: string;
+  unit: string;
+  pricePerUnit: Money;
+  periodDays?: number;
+  /** Most units one order may take on this plan. */
+  maxQuantity?: number;
+}
+
 export interface ListingContent {
   listingId: string;
   sellerId: string;
@@ -99,6 +116,10 @@ export interface ListingContent {
    * claims as the service is used; the seller redeems them.
    */
   metered?: boolean;
+  /** 16.8.0: other plans for the same listing (the listing's own unit and price stay the default). Up to 6, same asset. */
+  plans?: ListingPlan[];
+  /** 16.8.0: the default (unit, pricePerUnit) is time-based too: days of service per unit. */
+  periodDays?: number;
 }
 
 export interface SupplyRequestContent {
@@ -189,6 +210,8 @@ export interface ContractTerms {
   tokenEscrow?: TokenEscrowBasis;
   /** A third party named at formation who may affirm milestones besides the buyer (never the seller). The buyer still pays; disputes and operator rulings remain the fallback. */
   evaluatorId?: string;
+  /** 16.8.0: the listing plan ordered (ListingPlan.id); absent = the listing's own unit and price. */
+  planId?: string;
 }
 
 export type MilestoneState = 'pending' | 'evidenced' | 'affirmed' | 'released' | 'disputed';

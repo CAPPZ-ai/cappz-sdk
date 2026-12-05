@@ -42,7 +42,7 @@ import { agentRequestHook, signAgentRequest, type RequestSignHook } from '../../
 import { acceptanceProblems, type AcceptanceSpec } from '../../src/lib/marketplace/acceptance';
 import { milestonePlanPresets } from '../../src/lib/marketplace/rules';
 import { verdictSha256, verdictSupportsAcceptance, verifyVerdict, type SignedVerdict } from '../../src/lib/marketplace/stageEvaluation';
-import { inventoryReason, planListingChange, sellerListings } from '../../src/lib/marketplace/sellerListings';
+import { describePlans, inventoryReason, parseListingPlans, planListingChange, sellerListings } from '../../src/lib/marketplace/sellerListings';
 
 /**
  * RFC 9421 request signing with this party's declared key, when its profile declares the key kept on this computer
@@ -145,7 +145,22 @@ function checkRegion(r: string): string {
   return up;
 }
 
-const listingCard = (s: MarketState, l: ListingView) => ({ id: l.listingId, title: l.title, kind: l.kind, category: l.categoryId, price: price(l.pricePerUnit, l.unit), available: l.remaining, unit: l.unit, region: l.region, readyInDays: l.leadDays, seller: l.sellerId, sellerName: s.parties.get(l.sellerId)?.name ?? null, ...(l.attributes?.endpoint ? { endpoint: l.attributes.endpoint, hire: `cappz-market hire ${l.attributes.endpoint} --input "…" --max ${l.pricePerUnit.amount}` } : {}) });
+/** 16.8.0: what a dead-man node charges (older nodes give only pricePerPeriod, per 30 days). */
+type DM = typeof import('../../src/lib/deadman/deadmanSwitch');
+type NodeDeadmanPrices = { prices?: import('../../src/lib/deadman/deadmanSwitch').DeadmanPrices; pricePerPeriod?: number };
+/** --plan year|month|lifetime and --count (or the older --periods, months) → the payment and its price at the node. */
+function deadmanPlanArgs(D: DM, a: Record<string, unknown>, rk: NodeDeadmanPrices): { pay: import('../../src/lib/deadman/deadmanSwitch').DeadmanPayment; total: number } {
+  const plan = a.plan === undefined ? (a.periods !== undefined ? 'month' : 'year') : String(a.plan);
+  if (!['year', 'month', 'lifetime'].includes(plan)) throw new ToolError('--plan is year, month or lifetime.');
+  if (plan === 'lifetime' && a.count !== undefined) throw new ToolError('--plan lifetime is 100 years; drop --count.');
+  const pay = plan === 'lifetime' ? { plan: 'year' as const, count: D.LIFETIME_YEARS } : { plan: plan as 'year' | 'month', count: Number(a.count ?? a.periods ?? 1) };
+  const problem = D.deadmanPaymentProblem(pay); if (problem) throw new ToolError(problem);
+  const prices = rk.prices ?? (rk.pricePerPeriod !== undefined ? { month: rk.pricePerPeriod, year: NaN } : null);
+  if (!prices || !(prices[pay.plan] > 0)) throw new ToolError(`The node gives no price for the ${pay.plan} plan${rk.prices ? '' : ' (an older node: use --plan month)'}.`);
+  return { pay, total: D.deadmanPriceOf(prices, pay) };
+}
+
+const listingCard = (s: MarketState, l: ListingView) => ({ id: l.listingId, title: l.title, kind: l.kind, category: l.categoryId, price: price(l.pricePerUnit, l.unit), ...(l.plans?.length ? { otherPlans: l.plans.map((p) => `${p.id}: ${price(p.pricePerUnit, p.unit)}`) } : {}), available: l.remaining, unit: l.unit, region: l.region, readyInDays: l.leadDays, seller: l.sellerId, sellerName: s.parties.get(l.sellerId)?.name ?? null, ...(l.attributes?.endpoint ? { endpoint: l.attributes.endpoint, hire: `cappz-market hire ${l.attributes.endpoint} --input "…" --max ${l.pricePerUnit.amount}` } : {}) });
 const requestCard = (s: MarketState, r: RequestView) => ({ id: r.requestId, title: r.title, category: r.categoryId, quantity: r.quantity, unit: r.unit, maxPrice: r.maxPricePerUnit ? price(r.maxPricePerUnit, r.unit) : 'open', neededBy: r.neededBy, region: r.region, open: r.open, bids: r.offers.filter((o) => !o.withdrawn).length, buyer: r.buyerId, buyerName: s.parties.get(r.buyerId)?.name ?? null });
 
 function dealCard(c: ContractView, me: string | null) {
@@ -465,7 +480,7 @@ export const COMMANDS: Command[] = [
     params: [{ name: 'id', type: 'string', description: 'Any id from find or deals.', required: true, positional: true }],
     async run(a, o) {
       const mk = await loadMarket(o); const s = mk.state; const id = str(a, 'id');
-      const l = s.listings.find((x) => x.listingId === id); if (l) return { listing: { ...listingCard(s, l), description: l.description, delivery: l.delivery, paymentSchedule: l.milestones ?? 'category default', attributes: l.attributes, knowledge: l.knowledge ?? null, open: l.open } };
+      const l = s.listings.find((x) => x.listingId === id); if (l) return { listing: { ...listingCard(s, l), description: l.description, delivery: l.delivery, paymentSchedule: l.milestones ?? 'category default', attributes: l.attributes, knowledge: l.knowledge ?? null, ...(l.periodDays ? { periodDays: l.periodDays } : {}), ...(l.plans?.length ? { plans: describePlans(l) } : {}), open: l.open } };
       const r = s.requests.find((x) => x.requestId === id); if (r) return { request: { ...requestCard(s, r), description: r.description, contractType: r.contractType, recurring: r.recurring ?? null, bids: r.offers.filter((x) => !x.withdrawn).map((x) => ({ id: x.offerId, seller: x.sellerId, sellerName: s.parties.get(x.sellerId)?.name ?? null, price: price(x.pricePerUnit, r.unit), quantity: x.quantity, delivers: x.deliveryDate, stages: x.milestones.length, awarded: x.awardedQuantity })) } };
       const c = s.contracts.find((x) => x.contractId === id); if (c) return { deal: dealCard(c, mk.partyId) };
       const p = s.parties.get(id); if (p) {
@@ -509,6 +524,8 @@ export const COMMANDS: Command[] = [
       { name: 'region', type: 'string', description: 'State code (default your profile’s).' },
       { name: 'endpoint', type: 'string', description: 'Paid agents: the https address buyers (and cappz-market hire) call.' },
       { name: 'metered', type: 'boolean', description: 'XRP only: sell metered use (unit = query, MB, call…; price per unit). A buyer’s quantity is a cap paid through a ledger payment channel as it is used.' },
+      { name: 'periodDays', type: 'number', description: 'Time-based service: days of service per unit (e.g. --unit year --periodDays 365). Orders are funded in stages of under 30 days.' },
+      { name: 'plans', type: 'string', description: 'Other ways to buy, each with its own unit and price in the same asset: id:label:unit:price[:periodDays[:maxQuantity]], joined by ";" — e.g. "month:Monthly:month:0.25:30:12" — or a JSON array. Buyers pick one with buy --plan.' },
       ACCEPTANCE_PARAM,
     ],
     async run(a, o) {
@@ -525,7 +542,9 @@ export const COMMANDS: Command[] = [
         region: checkRegion(str(a, 'region', me.region)), delivery: str(a, 'delivery', root === 'agents' || root === 'digital' || root === 'relay' ? 'online' : 'ship') as ListingContent['delivery'],
         leadDays: num(a, 'leadDays', 7), attributes: a.endpoint ? { endpoint: String(a.endpoint) } : {},
         ...(a.metered ? { metered: true } : {}),
+        ...(a.periodDays !== undefined ? { periodDays: num(a, 'periodDays') } : {}),
       };
+      if (a.plans) { try { listing.plans = parseListingPlans(str(a, 'plans'), listing.pricePerUnit.currency); } catch (e) { throw new ToolError((e as Error).message); } }
       const acceptance = await acceptanceArg(a);
       if (acceptance) {
         if (a.metered) throw new ToolError('A metered listing has no stages to accept; drop --acceptance or --metered.');
@@ -562,6 +581,9 @@ export const COMMANDS: Command[] = [
       { name: 'description', type: 'string', description: 'New description.' },
       { name: 'leadDays', type: 'number', description: 'Days from order to delivery.' },
       { name: 'endpoint', type: 'string', description: 'Paid agents: new https endpoint ("none" removes it).' },
+      { name: 'unit', type: 'string', description: 'New default unit (e.g. year).' },
+      { name: 'periodDays', type: 'number', description: 'Days of service per default unit (0 removes it).' },
+      { name: 'plans', type: 'string', description: 'Replace the other plans: id:label:unit:price[:periodDays[:maxQuantity]] joined by ";", or JSON ("none" removes them).' },
       { ...ACCEPTANCE_PARAM, description: 'New acceptance criteria for future orders (JSON or a file; "none" removes them).' },
     ],
     async run(a, o) {
@@ -575,6 +597,9 @@ export const COMMANDS: Command[] = [
         ...(a.price !== undefined ? { price: num(a, 'price') } : {}), ...(a.available !== undefined ? { available: num(a, 'available') } : {}),
         ...(a.leadDays !== undefined ? { leadDays: num(a, 'leadDays') } : {}), ...(a.endpoint !== undefined ? { endpoint: str(a, 'endpoint') === 'none' ? null : str(a, 'endpoint') } : {}),
         ...(removeAcceptance ? { acceptance: null } : a.acceptance !== undefined ? { acceptance: (await acceptanceArg(a))! } : {}),
+        ...(a.unit !== undefined ? { unit: str(a, 'unit') } : {}),
+        ...(a.periodDays !== undefined ? { periodDays: num(a, 'periodDays') === 0 ? null : num(a, 'periodDays') } : {}),
+        ...(a.plans !== undefined ? { plans: str(a, 'plans') === 'none' ? null : (() => { try { return parseListingPlans(str(a, 'plans'), l.pricePerUnit.currency); } catch (e) { throw new ToolError((e as Error).message); } })() } : {}),
       };
       if (!Object.keys(changes).length) throw new ToolError('Nothing to change.', `cappz-market update ${l.listingId} --price … (see --help)`);
       let plan; try { plan = planListingChange(l, changes); } catch (e) { throw new ToolError((e as Error).message); }
@@ -702,11 +727,12 @@ export const COMMANDS: Command[] = [
       { name: 'listing', type: 'string', description: 'Listing id.', required: true, positional: true },
       { name: 'quantity', type: 'number', description: 'Units (default 1).' },
       { name: 'evaluator', type: 'string', description: 'A third party (never the seller) who may accept milestones besides you; you still pay.' },
+      { name: 'plan', type: 'string', description: 'One of the listing\'s plans (cappz-market show <listing>), e.g. month; quantity is then in that plan\'s unit.' },
     ],
     async run(a, o) {
       const mk = await loadMarket(o, true);
       const listingCurrency = mk.state.listings.find((x) => x.listingId === str(a, 'listing'))?.pricePerUnit.currency;
-      const r = await M.buildOrder(mk.state, { ...mk.actor(), ...(mk.mode === 'live' ? await tokenEscrowFormation(mk.network, listingCurrency) : {}) }, str(a, 'listing'), num(a, 'quantity', 1), undefined, a.evaluator ? str(a, 'evaluator') : undefined);
+      const r = await M.buildOrder(mk.state, { ...mk.actor(), ...(mk.mode === 'live' ? await tokenEscrowFormation(mk.network, listingCurrency) : {}) }, str(a, 'listing'), num(a, 'quantity', 1), undefined, a.evaluator ? str(a, 'evaluator') : undefined, a.plan ? str(a, 'plan') : undefined);
       return commitAndReport(mk, r.txs, { contractId: r.contractId, next: `cappz-market fund ${r.contractId}` });
     },
   },
@@ -1511,7 +1537,9 @@ export const COMMANDS: Command[] = [
       { name: 'checkInDays', type: 'number', description: 'Days between check-ins (default 30).' },
       { name: 'graceDays', type: 'number', description: 'Days after a missed deadline before the release (default 7).' },
       { name: 'warnDays', type: 'number', description: 'Days before the deadline the warning goes out (default 5).' },
-      { name: 'periods', type: 'number', description: 'Periods of 30 days to pay now (1–12, default 3).' },
+      { name: 'plan', type: 'string', description: 'year (default: paid in advance, check-ins stay monthly), month (pay as you go) or lifetime (100 years at once).' },
+      { name: 'count', type: 'number', description: 'Years (1–100) or months (1–12) to pay now (default 1).' },
+      { name: 'periods', type: 'number', description: 'Older form: months to pay now (same as --plan month --count n).' },
       { name: 'notify', type: 'string', description: 'Your own https webhooks or ntfy topic URLs for warnings (comma-separated). Never told about duress.' },
       { name: 'content', type: 'string', description: 'The file your trustees receive (encrypted here; up to the node\'s limit).' },
       { name: 'message', type: 'string', description: 'A short note shown to trustees with the release (public once released).' },
@@ -1540,10 +1568,9 @@ export const COMMANDS: Command[] = [
       if (a.heir && (!isValidClassicAddress(str(a, 'heir')) || str(a, 'heir') === w.classicAddress)) throw new ToolError('--heir must be another XRPL r-address.');
       const rkRes = await fetch(`${base}/deadman/release-key/${switchId}`);
       if (!rkRes.ok) throw new ToolError(`${base} does not offer a dead-man switch (${rkRes.status}).`);
-      const rk = await rkRes.json() as { network: string; node: { base: string; releaseKey: string }; pricePerPeriod: number };
+      const rk = await rkRes.json() as { network: string; node: { base: string; releaseKey: string } } & NodeDeadmanPrices;
       if (rk.network !== net) throw new ToolError(`That node watches ${rk.network}; you are on ${net} (--network ${rk.network}).`);
-      const periods = a.periods !== undefined ? num(a, 'periods') : 3;
-      const total = Number((rk.pricePerPeriod * periods).toFixed(6));
+      const { pay, total } = deadmanPlanArgs(D, a, rk);
       if (net === 'mainnet' && !o.yes) throw new ToolError(`This pays ${total} XRP on mainnet${a.escrowXrp ? ` and escrows ${num(a, 'escrowXrp')} XRP` : ''}.`, 'Confirm with the person you act for, then repeat with --yes. Try it on testnet first.');
       const content = a.content ? { name: str(a, 'content').replace(/^.*[\\/]/, ''), bytes: new Uint8Array(await readFile(resolve(str(a, 'content')))) } : undefined;
       // The escrow comes first: its sequence goes into the policy.
@@ -1574,12 +1601,12 @@ export const COMMANDS: Command[] = [
         threshold: a.threshold !== undefined ? num(a, 'threshold') : Math.floor(n / 2) + 1, trustees, ownerNotify: list(a.notify),
         pin, duressPin, duress: (a.duress as 'alert' | 'alert-and-release' | undefined) ?? 'alert', content, message: a.message ? str(a, 'message') : undefined, escrows,
       });
-      const problem = D.policyProblem(built.policy, { network: net as never, releaseKey: rk.node.releaseKey, periods });
+      const problem = D.policyProblem(built.policy, { network: net as never, releaseKey: rk.node.releaseKey, paidDays: D.paidDaysOf(pay) });
       if (problem) throw new ToolError(`${problem}${escrows.length ? ` The escrow (sequence ${escrows[0].sequence}) was created; cancel it after its CancelAfter, or use it in a corrected run.` : ''}`);
       const dir = join(homeDir(), 'deadman'); await mkdir(dir, { recursive: true });
       const local = { switchId, node: base, network: net, owner: w.classicAddress, policyHash: built.policyHash, checkInDays: built.policy.checkInDays, createdAt: built.policy.createdAt, escrows: escrows.map((e) => ({ sequence: e.sequence, destination: e.destination, amountDrops: e.amountDrops })), ...(handovers.length ? { heir: handovers[0].heir, handoverTicket: handovers[0].ticketSequence } : {}) };
       await writeFile(join(dir, `${switchId}.json`), JSON.stringify(local, null, 2), { mode: 0o600 });
-      const hired = await commandOf('hire')!.run({ url: `${base}/deadman`, input: JSON.stringify({ policy: built.policy, periods }), max: total, out: dir, timeout: 1 }, o) as { job?: string; payments?: string[] };
+      const hired = await commandOf('hire')!.run({ url: `${base}/deadman`, input: JSON.stringify({ policy: built.policy, plan: pay.plan, count: pay.count }), max: total, out: dir, timeout: 1 }, o) as { job?: string; payments?: string[] };
       if (!hired.payments?.length) return { switchId, paid: false, ...hired, next: `Payment did not go through. Retry: cappz-market hire ${base}/deadman --job ${hired.job} --max ${total}` };
       if (built.ciphertext) {
         const up = await fetch(`${base}/deadman/switches/${switchId}/content`, { method: 'POST', headers: { 'content-type': 'application/octet-stream' }, body: built.ciphertext as unknown as BodyInit });
@@ -1588,7 +1615,7 @@ export const COMMANDS: Command[] = [
       const arm = await signAndSubmit(seedSigner(w.seed!), D.memoTransaction(w.classicAddress, await D.memoFor('arm', switchId, { policyHash: built.policyHash })), net);
       await writeFile(join(dir, `${switchId}.json`), JSON.stringify({ ...local, jobId: hired.job, armTx: arm.hash }, null, 2), { mode: 0o600 });
       return {
-        switchId, armed: arm.result === 'tesSUCCESS', armTx: arm.hash, paid: `${total} XRP for ${periods} × 30 days`, status: `${base}/deadman/switches/${switchId}`,
+        switchId, armed: arm.result === 'tesSUCCESS', armTx: arm.hash, paid: `${total} XRP for ${pay.count} ${pay.plan}${pay.count === 1 ? '' : 's'}`, status: `${base}/deadman/switches/${switchId}`,
         checkInEvery: `${built.policy.checkInDays} days (grace ${built.policy.graceDays})`, trustees: `${built.policy.threshold} of ${n}`, duress: built.policy.duress, escrows: local.escrows,
         ...(handovers.length ? { handover: `${w.classicAddress} → ${handovers[0].heir} on release (Ticket ${handovers[0].ticketSequence}); revoke: cappz-market deadman-revoke-handover --switch ${switchId}` } : {}),
         ...(codes.length ? { inheritanceCodes: codes, codesNote: 'Shown once, stored nowhere. Give each heir their code with the switch id and their trustee name (e.g. in your will). Anyone holding a code can open that share after a release.' } : {}),
@@ -1644,21 +1671,25 @@ export const COMMANDS: Command[] = [
   },
   {
     name: 'deadman-renew',
-    summary: 'Pay more periods (30 days each) for a dead-man switch. Anyone may pay, e.g. a trustee. A switch unpaid for 30 days after its paid time stops for good.',
+    summary: 'Pay more time for a dead-man switch: years in advance (default), months as you go, or a lifetime. Anyone may pay, e.g. a trustee. A switch unpaid for 30 days after its paid time stops for good.',
     money: true,
     params: [
       { name: 'switch', type: 'string', description: 'The switch id (dms-…).', required: true },
       { name: 'node', type: 'string', description: 'The node\'s agents URL (not needed for a switch made on this computer).' },
-      { name: 'periods', type: 'number', description: '1–12 (default 3).' },
+      { name: 'plan', type: 'string', description: 'year (default: paid in advance, check-ins stay monthly), month (pay as you go) or lifetime (100 years at once).' },
+      { name: 'count', type: 'number', description: 'Years (1–100) or months (1–12) to pay now (default 1).' },
+      { name: 'periods', type: 'number', description: 'Older form: months (same as --plan month --count n).' },
     ],
     async run(a, o) {
       const id = str(a, 'switch');
       const local = await readFile(join(homeDir(), 'deadman', `${id}.json`), 'utf8').then((t) => JSON.parse(t) as { node: string }).catch(() => null);
       const node = a.node ? str(a, 'node').replace(/\/+$/, '') : local?.node;
       if (!node) throw new ToolError('Give --node.');
-      const rk = await (await fetch(`${node}/deadman/release-key/${id}`)).json() as { pricePerPeriod: number };
-      const periods = a.periods !== undefined ? num(a, 'periods') : 3;
-      return commandOf('hire')!.run({ url: `${node}/deadman`, input: JSON.stringify({ renews: id, periods }), max: Number((rk.pricePerPeriod * periods).toFixed(6)), out: join(homeDir(), 'deadman'), timeout: 1 }, o);
+      const D = await import('../../src/lib/deadman/deadmanSwitch');
+      const rk = await (await fetch(`${node}/deadman/release-key/${id}`)).json() as NodeDeadmanPrices;
+      const { pay, total } = deadmanPlanArgs(D, a, rk);
+      if (rk.prices === undefined && pay.plan !== 'month') throw new ToolError('That node prices months only (an older node): use --plan month.');
+      return commandOf('hire')!.run({ url: `${node}/deadman`, input: JSON.stringify(rk.prices ? { renews: id, plan: pay.plan, count: pay.count } : { renews: id, periods: pay.count }), max: total, out: join(homeDir(), 'deadman'), timeout: 1 }, o);
     },
   },
   {

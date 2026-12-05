@@ -58,6 +58,39 @@ const DAY = 86_400_000;
 /** After the paid time ends, check-ins still count and a due trigger still releases for this long; then the switch lapses. */
 export const LAPSE_GRACE_DAYS = 30;
 export const PERIOD_DAYS = 30;
+
+/**
+ * 16.8.0: how a switch is paid. `month`: 30 days per unit, 1–12 at a time (pay as you go). `year`: 365 days per unit,
+ * 1–100 at a time, paid in advance; check-ins stay as often as the policy says (monthly by default). 100 years is
+ * the lifetime plan. The node sets each plan's price (CAPPZ's node: 0.25 XRP a month, 1 XRP a year).
+ */
+export type DeadmanPlanId = 'month' | 'year';
+export const DEADMAN_PLANS: Record<DeadmanPlanId, { days: number; max: number; label: string }> = {
+  month: { days: PERIOD_DAYS, max: 12, label: 'Monthly' },
+  year: { days: 365, max: 100, label: 'Yearly' },
+};
+/** The lifetime plan: 100 years paid at once. */
+export const LIFETIME_YEARS = 100;
+export interface DeadmanPayment { plan: DeadmanPlanId; count: number }
+export type DeadmanPrices = Record<DeadmanPlanId, number>;
+export const isDeadmanPlan = (x: unknown): x is DeadmanPlanId => x === 'month' || x === 'year';
+
+/** The plan and count a node input asks for: `{plan, count}`, or the older `{periods}` (months). Default one month. */
+export function deadmanPaymentOf(x: { plan?: unknown; count?: unknown; periods?: unknown }): DeadmanPayment {
+  if (x.plan !== undefined) return { plan: x.plan as DeadmanPlanId, count: (x.count as number | undefined) ?? 1 };
+  return { plan: 'month', count: (x.periods as number | undefined) ?? 1 };
+}
+/** Null when the plan and count are acceptable. */
+export function deadmanPaymentProblem(x: { plan?: unknown; count?: unknown; periods?: unknown }): string | null {
+  if (x.plan !== undefined && !isDeadmanPlan(x.plan)) return 'plan: "month" or "year".';
+  if (x.plan !== undefined && x.periods !== undefined) return 'Send plan and count, or periods (months), not both.';
+  const p = deadmanPaymentOf(x); const plan = DEADMAN_PLANS[p.plan];
+  if (!(Number.isInteger(p.count) && p.count >= 1 && p.count <= plan.max)) return `${x.plan !== undefined ? 'count' : 'periods'}: 1 to ${plan.max} (${p.plan === 'month' ? `${plan.days} days` : 'a year'} each).`;
+  return null;
+}
+export const paidDaysOf = (p: DeadmanPayment) => DEADMAN_PLANS[p.plan].days * p.count;
+/** What the payment costs at a node's prices (XRP, six decimals). */
+export const deadmanPriceOf = (prices: DeadmanPrices, p: DeadmanPayment) => Number((prices[p.plan] * p.count).toFixed(6));
 const PIN_ITERATIONS = 310_000;
 export const MAX_TRUSTEES = 10;
 
@@ -146,7 +179,7 @@ const https = (u: string) => { try { const x = new URL(u); return x.protocol ===
 const sealedProblem = (b: unknown) => { const x = b as CompactSealedBox | null; return !x || typeof x !== 'object' || typeof x.epk !== 'string' || typeof x.ct !== 'string' || typeof x.iv !== 'string'; };
 
 /** The node's check of a policy (also the CLI's, before anything is paid). Null when acceptable. */
-export function policyProblem(p: unknown, o: { network: DeadmanNetwork; releaseKey?: string; periods?: number } ): string | null {
+export function policyProblem(p: unknown, o: { network: DeadmanNetwork; releaseKey?: string; periods?: number; paidDays?: number } ): string | null {
   const x = (p ?? {}) as DeadmanPolicy;
   if (x.v !== 1 || x.kind !== 'cappz.deadman.switch') return 'Not a cappz.deadman.switch policy (v 1).';
   if (!SWITCH_ID.test(String(x.switchId))) return 'switchId must be dms-<16 hex>.';
@@ -156,7 +189,8 @@ export function policyProblem(p: unknown, o: { network: DeadmanNetwork; releaseK
   if (o.releaseKey && x.node.releaseKey !== o.releaseKey) return 'The policy is sealed to another release key than this node gives for this switch: get it again (GET /deadman/release-key/<switchId>).';
   for (const [k, lo, hi] of [['checkInDays', 1, 365], ['graceDays', 0, 90], ['warnDays', 0, 90]] as const) if (!(Number.isInteger(x[k]) && x[k] >= lo && x[k] <= hi)) return `${k} must be a whole number of days, ${lo} to ${hi}.`;
   if (x.warnDays >= x.checkInDays) return 'warnDays must be shorter than checkInDays.';
-  if (o.periods !== undefined && x.checkInDays + x.graceDays > o.periods * PERIOD_DAYS + LAPSE_GRACE_DAYS) return `checkInDays + graceDays (${x.checkInDays + x.graceDays}) must fit in the paid time plus the ${LAPSE_GRACE_DAYS}-day lapse grace (${o.periods * PERIOD_DAYS + LAPSE_GRACE_DAYS} days): pay for more periods, or shorten them, so the switch can trigger at least once.`;
+  const paidDays = o.paidDays ?? (o.periods !== undefined ? o.periods * PERIOD_DAYS : undefined);
+  if (paidDays !== undefined && x.checkInDays + x.graceDays > paidDays + LAPSE_GRACE_DAYS) return `checkInDays + graceDays (${x.checkInDays + x.graceDays}) must fit in the paid time plus the ${LAPSE_GRACE_DAYS}-day lapse grace (${paidDays + LAPSE_GRACE_DAYS} days): pay for longer, or shorten them, so the switch can trigger at least once.`;
   if (!Array.isArray(x.trustees) || x.trustees.length < 1 || x.trustees.length > MAX_TRUSTEES) return `1 to ${MAX_TRUSTEES} trustees.`;
   if (new Set(x.trustees.map((t) => t.id)).size !== x.trustees.length) return 'Trustee ids must differ.';
   for (const t of x.trustees) {

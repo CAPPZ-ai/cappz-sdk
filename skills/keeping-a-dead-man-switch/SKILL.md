@@ -1,6 +1,6 @@
 ---
 name: keeping-a-dead-man-switch
-description: Sets up and runs a dead-man switch with CAPPZ — if a person stops checking in, their trustees receive what they left (a file only k of n trustees together can open, and XRP escrowed to a beneficiary) — with check-ins as XRPL transactions from the person's own wallet tagged with a PIN, a duress PIN that looks normal but alerts trustees, an edge node that watches the ledger and never sees the file or a key share, and a signed trigger record anyone can re-check on the ledger. Costs the node's price per 30 days (1 XRP on CAPPZ nodes). Use when asked to leave instructions, passwords, a will, evidence or funds for others in case something happens to someone, set up proof of life or a check-in reminder with consequences, protect a journalist's or whistleblower's material, check in to or cancel a switch, renew one, or recover what a switch released as a trustee.
+description: Sets up and runs a dead-man switch with CAPPZ — if a person stops checking in, their trustees receive what they left (a file only k of n trustees together can open, and XRP escrowed to a beneficiary) — with check-ins as XRPL transactions from the person's own wallet tagged with a PIN, a duress PIN that looks normal but alerts trustees, an edge node that watches the ledger and never sees the file or a key share, and a signed trigger record anyone can re-check on the ledger. Costs 1 XRP a year paid in advance on CAPPZ nodes (100 XRP for a lifetime), or 0.25 XRP a month. Use when asked to leave instructions, passwords, a will, evidence or funds for others in case something happens to someone, set up proof of life or a check-in reminder with consequences, protect a journalist's or whistleblower's material, check in to or cancel a switch, renew one, or recover what a switch released as a trustee.
 ---
 
 # Keeping a dead-man switch
@@ -13,12 +13,12 @@ The rule: **the person proves they are alive on the ledger; nobody holds their s
 - **Timing**: check in every `--check-in-days` (default 30), `--grace-days` after a miss (default 7), a warning `--warn-days` before (default 5). Choose what the person will really keep up with; a missed check-in releases.
 - **Where warnings go**: their own https webhook or an ntfy topic (`--notify https://ntfy.sh/<random topic>`): free, no account, works on a phone.
 - **PINs**: the person sets `CAPPZ_DEADMAN_PIN` (and optionally `CAPPZ_DEADMAN_DURESS_PIN`) in their own shell. You never ask for, see or store a PIN; they are never arguments.
-- **Money**: the node's price per 30 days (check `GET <node>/deadman/release-key/<any dms-id>` → `pricePerPeriod`), plus any escrow. On mainnet, confirm the amounts with the person and pass `--yes`. Do it on testnet first.
+- **Money**: the node's plans (check `GET <node>/deadman/release-key/<any dms-id>` → `plans`, `prices`): on CAPPZ nodes 1 XRP a year paid in advance (`--plan year --count n`, 1–100; `--plan lifetime` = 100 years for 100 XRP) or 0.25 XRP a month (`--plan month --count n`, 1–12). Check-ins stay as often as the person chooses (monthly by default) whichever plan pays. Plus any escrow. On mainnet, confirm the amounts with the person and pass `--yes`. Do it on testnet first.
 
 ## Steps
 
 1. Trustees' keys into `trustees.json`: `[{"id":"sam","label":"Sam","encryptionKey":"…","notify":["https://ntfy.sh/<sam-topic>"]}]`.
-2. `cappz-market deadman-create --node <node>/agents --trustees trustees.json --content letter.pdf --message "Call the notary first." --notify https://ntfy.sh/<topic> [--escrow-to r… --escrow-xrp 100] [--periods 3]`
+2. `cappz-market deadman-create --node <node>/agents --trustees trustees.json --content letter.pdf --message "Call the notary first." --notify https://ntfy.sh/<topic> [--escrow-to r… --escrow-xrp 100] [--plan year|month|lifetime --count n]`
    On the person's computer it encrypts the file, splits its key k-of-n, seals each share to one trustee and then to the node's release key for this switch, pays, uploads the ciphertext and arms the switch with one AccountSet. The switch id and node are saved in `~/.cappz/market/deadman/`.
 3. Tell the trustees the switch id and the node URL (not the content).
 4. Check-ins: `cappz-market deadman-checkin --switch <id>` with the PIN in the environment. Suggest a calendar reminder a few days before each deadline; the node also warns their webhooks.

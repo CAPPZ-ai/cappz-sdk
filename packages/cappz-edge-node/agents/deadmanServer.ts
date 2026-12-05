@@ -20,7 +20,7 @@ import {
   createPaidAgent, defineAgentOffer, type JobEvent, type JobStore, type PaidAgent, type XrplNetwork,
 } from '../../../src/lib/agentKit/paidAgent.ts';
 import {
-  deadmanStatus, eventsOf, handoverBlobProblem, handoverHealth, LAPSE_GRACE_DAYS, memosFromAccountTx, openContacts, openVerifiers, PERIOD_DAYS, policyHashOf, policyProblem,
+  deadmanStatus, eventsOf, handoverBlobProblem, handoverHealth, LAPSE_GRACE_DAYS, memosFromAccountTx, DEADMAN_PLANS, deadmanPaymentOf, deadmanPaymentProblem, deadmanPriceOf, LIFETIME_YEARS, paidDaysOf, type DeadmanPlanId, type DeadmanPrices, openContacts, openVerifiers, PERIOD_DAYS, policyHashOf, policyProblem,
   releaseKeyFor, releaseOf, SWITCH_ID, type DeadmanEvent, type DeadmanPolicy, type DeadmanStatus,
 } from '../../../src/lib/deadman/deadmanSwitch.ts';
 
@@ -43,7 +43,8 @@ export interface DeadmanDeps {
   nodeKeyHex: string;
   dataDir: string;
   secret: string;
-  pricePerPeriod: number;
+  /** 16.8.0: XRP per plan unit (month = 30 days, year = 365 days). */
+  prices: DeadmanPrices;
   maxContentBytes: number;
   pollMs: number;
   ledger: <T = Record<string, unknown>>(method: string, params: Record<string, unknown>) => Promise<T>;
@@ -61,15 +62,17 @@ export interface DeadmanDeps {
   claimPage?: string;
 }
 
-export type DeadmanInput = { policy: DeadmanPolicy; periods?: number } | { renews: string; periods?: number };
-const periodsOf = (x: DeadmanInput) => x.periods ?? 1;
+/** 16.8.0: `plan` ("month" | "year") and `count`; the older `periods` means months. */
+type Pay = { plan?: DeadmanPlanId; count?: number; periods?: number };
+export type DeadmanInput = ({ policy: DeadmanPolicy } & Pay) | ({ renews: string } & Pay);
+const paidMs = (x: DeadmanInput) => paidDaysOf(deadmanPaymentOf(x)) * DAY;
 
 export function deadmanInputProblem(input: unknown, network: XrplNetwork): string | null {
   const x = (input ?? {}) as Record<string, unknown>;
-  if (x.periods !== undefined && !(Number.isInteger(x.periods) && (x.periods as number) >= 1 && (x.periods as number) <= 12)) return `periods: 1 to 12 (${PERIOD_DAYS} days each).`;
+  const pay = deadmanPaymentProblem(x); if (pay) return pay;
   if ('renews' in x) return typeof x.renews === 'string' && SWITCH_ID.test(x.renews) ? null : 'renews must be a switch id (dms-<16 hex>).';
-  if (!x.policy) return 'Send {"policy": <built with buildSwitch>, "periods"?: n} or {"renews": "<switchId>", "periods"?: n}.';
-  return policyProblem(x.policy, { network, periods: periodsOf(x as DeadmanInput) });
+  if (!x.policy) return 'Send {"policy": <built with buildSwitch>, "plan"?: "month"|"year", "count"?: n} or {"renews": "<switchId>", "plan"?, "count"?}.';
+  return policyProblem(x.policy, { network, paidDays: paidDaysOf(deadmanPaymentOf(x)) });
 }
 
 interface Period { jobId: string; start: number; end: number }
@@ -95,7 +98,7 @@ export async function createDeadman(d: DeadmanDeps) {
     const out = new Map<string, Switch>();
     for (const p of paid.sort((a, b) => a.at - b.at)) {
       const x = opened.get(p.jobId); if (!x) continue;
-      const len = periodsOf(x) * PERIOD_DAYS * DAY;
+      const len = paidMs(x);
       if ('policy' in x) {
         if (out.has(x.policy.switchId)) continue; // a second policy for one switch never replaces the first
         out.set(x.policy.switchId, { policy: x.policy, policyHash: await policyHashOf(x.policy), jobId: p.jobId, periods: [{ jobId: p.jobId, start: p.at, end: p.at + len }], paidUntil: p.at + len });
@@ -113,15 +116,15 @@ export async function createDeadman(d: DeadmanDeps) {
   const agent: PaidAgent = createPaidAgent({
     offer: defineAgentOffer({
       name: 'CAPPZ dead-man switch',
-      description: `A dead-man switch watched by CAPPZ edge node ${d.nodeKeyHex.slice(0, 16)}… on the XRP Ledger. You check in with a transaction from your own XRPL account (a few drops of fee) tagged with your PIN; miss the deadline and the grace, and the node releases what you left for your trustees: the shares of your content key, each sealed to one trustee (they need k of n together), and any XRPL escrow fulfillment you set up. The node never sees your content or a share. A duress PIN checks in normally in public and alerts your trustees. Warnings go to your own webhooks. ${d.pricePerPeriod} XRP per ${PERIOD_DAYS} days, paid up front for 1–12 periods.`,
-      payTo: d.payTo, network: d.network, currency: 'XRP', price: d.pricePerPeriod,
+      description: `A dead-man switch watched by CAPPZ edge node ${d.nodeKeyHex.slice(0, 16)}… on the XRP Ledger. You check in with a transaction from your own XRPL account (a few drops of fee) tagged with your PIN; miss the deadline and the grace, and the node releases what you left for your trustees: the shares of your content key, each sealed to one trustee (they need k of n together), and any XRPL escrow fulfillment you set up. The node never sees your content or a share. A duress PIN checks in normally in public and alerts your trustees. Warnings go to your own webhooks. ${d.prices.year} XRP a year paid in advance (1–${DEADMAN_PLANS.year.max} years; ${LIFETIME_YEARS} years for life), or ${d.prices.month} XRP a month (1–${DEADMAN_PLANS.month.max} months at a time). Input {"plan": "year"|"month", "count": n}.`,
+      payTo: d.payTo, network: d.network, currency: 'XRP', price: d.prices.year,
       stages: [
-        { label: `Pay: watched for ${PERIOD_DAYS} days per period`, kind: 'upfront', share: 1, deliverable: `${d.publicBase}/deadman/switches/<switchId> watches your account and releases on trigger` },
+        { label: 'Pay: watched for the months or years paid', kind: 'upfront', share: 1, deliverable: `${d.publicBase}/deadman/switches/<switchId> watches your account and releases on trigger` },
         { label: 'Period ended: signed report', kind: 'completion', share: 0, deliverable: 'A signed report of the period: state, check-ins seen, alerts sent (JSON). Nothing more to pay.' },
       ],
     }),
     store,
-    priceFor: (input) => Number((d.pricePerPeriod * periodsOf(input as DeadmanInput)).toFixed(6)),
+    priceFor: (input) => deadmanPriceOf(d.prices, deadmanPaymentOf(input as DeadmanInput)),
     work: async ({ jobId }) => {
       let s = [...(await switches()).values()].find((x) => x.periods.some((p) => p.jobId === jobId));
       if (!s) throw new Error('The payment is not recorded yet, or the switch this job renews has lapsed (ask the node operator for a refund).');
@@ -140,11 +143,12 @@ export async function createDeadman(d: DeadmanDeps) {
 
   async function check(input: unknown): Promise<string | null> {
     const x = input as DeadmanInput;
+    const pay = deadmanPaymentProblem((x ?? {}) as never); if (pay) return pay;
     const all = await switches();
     if ('renews' in x) return all.has(x.renews) ? null : `No paid switch ${x.renews} on this node.`;
     if (all.has(x.policy.switchId)) return `Switch ${x.policy.switchId} already has a policy: a change is a new switch (cancel this one with your PIN).`;
     const rk = await releaseKeyFor(d.secret, d.network as never, x.policy.switchId);
-    const p = policyProblem(x.policy, { network: d.network as never, releaseKey: rk.publicKey, periods: periodsOf(x) });
+    const p = policyProblem(x.policy, { network: d.network as never, releaseKey: rk.publicKey, paidDays: paidDaysOf(deadmanPaymentOf(x)) });
     if (p) return p;
     if (x.policy.content && x.policy.content.bytes > d.maxContentBytes) return `Content up to ${d.maxContentBytes} bytes on this node.`;
     for (const h of x.policy.handovers ?? []) {
@@ -318,7 +322,11 @@ export async function createDeadman(d: DeadmanDeps) {
       if (req.method !== 'GET' || sub) return d.json(405, { error: 'GET /deadman/release-key/<switchId>' });
       const rk = await releaseKeyFor(d.secret, d.network as never, id);
       const r = await d.signed('DeadmanReleaseKey', `${d.pow}/deadman/${id}`, { switchId: id, network: d.network, releaseKey: rk.publicKey });
-      return d.json(200, { switchId: id, network: d.network, releaseKey: rk.publicKey, node: { base: d.publicBase, releaseKey: rk.publicKey }, record: r, pricePerPeriod: d.pricePerPeriod, periodDays: PERIOD_DAYS });
+      return d.json(200, { switchId: id, network: d.network, releaseKey: rk.publicKey, node: { base: d.publicBase, releaseKey: rk.publicKey }, record: r,
+        plans: (Object.keys(DEADMAN_PLANS) as DeadmanPlanId[]).map((id) => ({ id, label: DEADMAN_PLANS[id].label, days: DEADMAN_PLANS[id].days, maxCount: DEADMAN_PLANS[id].max, priceXrp: d.prices[id] })),
+        prices: d.prices, lifetimeYears: LIFETIME_YEARS,
+        // Before 16.8.0 clients read these: their {periods} input is months.
+        pricePerPeriod: d.prices.month, periodDays: PERIOD_DAYS });
     }
     const s = (await switches()).get(id);
     if (!s) return d.json(404, { error: `No paid switch ${id} on this node.` });
@@ -355,6 +363,6 @@ export async function createDeadman(d: DeadmanDeps) {
     });
   }
 
-  console.log(`[agents] dead-man switch: ${d.pricePerPeriod} XRP per ${PERIOD_DAYS} days, ledger read every ${Math.round(d.pollMs / 1000)} s, content up to ${Math.floor(d.maxContentBytes / 1024)} KB`);
+  console.log(`[agents] dead-man switch: ${d.prices.year} XRP a year or ${d.prices.month} XRP a month, ledger read every ${Math.round(d.pollMs / 1000)} s, content up to ${Math.floor(d.maxContentBytes / 1024)} KB`);
   return { agent, check, route, tick, switches };
 }

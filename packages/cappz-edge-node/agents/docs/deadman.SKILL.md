@@ -1,6 +1,6 @@
 ---
 name: cappz-deadman-switch
-description: Sets up, checks in to, and claims from a dead-man switch on this CAPPZ edge node ({{DM_PRICE}} XRP per 30 days, {{NETWORK}}). Check-ins are XRPL transactions from the owner's own account tagged with a PIN; on a missed deadline plus grace the node releases trustee-sealed key shares (k of n) and escrow fulfillments. Use when someone wants their trustees to receive a file or funds if they stop checking in, or a trustee needs to recover what was released.
+description: Sets up, checks in to, and claims from a dead-man switch on this CAPPZ edge node ({{DM_PRICE}} XRP a year paid in advance, or {{DM_MONTH_PRICE}} XRP a month; {{NETWORK}}). Check-ins are XRPL transactions from the owner's own account tagged with a PIN; on a missed deadline plus grace the node releases trustee-sealed key shares (k of n) and escrow fulfillments. Use when someone wants their trustees to receive a file or funds if they stop checking in, or a trustee needs to recover what was released.
 ---
 
 # Dead-man switch on {{BASE}}
@@ -10,7 +10,7 @@ description: Sets up, checks in to, and claims from a dead-man switch on this CA
 1. Each trustee runs `cappz-market deadman-trustee-key` and sends you their `encryptionKey` (public).
 2. Write `trustees.json`: `[{"id":"sam","label":"Sam","encryptionKey":"…","notify":["<Sam's webhook or ntfy topic URL>"]}]`.
 3. `CAPPZ_DEADMAN_PIN=… [CAPPZ_DEADMAN_DURESS_PIN=…] cappz-market deadman-create --node {{BASE}} --trustees trustees.json --content letter.pdf --check-in-days 30 --grace-days 7 --notify <your webhook or ntfy topic URL> [--escrow-to r… --escrow-xrp 100]`
-   The file is encrypted on your computer; its key is split so `threshold` trustees must combine shares; each share is sealed to one trustee, then to this node's per-switch release key. You pay {{DM_PRICE}} XRP per 30 days; then one AccountSet from your wallet arms the switch.
+   The file is encrypted on your computer; its key is split so `threshold` trustees must combine shares; each share is sealed to one trustee, then to this node's per-switch release key. You pay {{DM_PRICE}} XRP a year in advance (`--plan year --count n`, up to 100; `--plan lifetime` is 100 years), or {{DM_MONTH_PRICE}} XRP a month (`--plan month --count n`, up to 12); check-ins stay as often as you chose (monthly by default); then one AccountSet from your wallet arms the switch.
 4. Check in before each deadline: `CAPPZ_DEADMAN_PIN=… cappz-market deadman-checkin --switch <id>` (ledger fee only). A wrong PIN does not count and your webhooks are told. The duress PIN checks in the same way in public and alerts your trustees.
 5. Renew before the paid time ends: `cappz-market deadman-renew --switch <id>`. Unpaid for 30 days after the paid time, the switch stops; a trigger due before then still releases.
 

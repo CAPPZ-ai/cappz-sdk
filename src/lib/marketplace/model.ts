@@ -18,7 +18,7 @@ import {
 import { subcontractAddress } from './MarketplacePaths';
 import type { MarketState } from './replay';
 import { subcontractGate } from './rules';
-import { MarketRuleError, checkAcceptance, checkMandate, classifyToken, committedKey, contractTotal, defaultMilestones, milestoneAmounts, milestonesFromPlan, splitIntoStages, validateMilestones, validateOffer, validateRequest, validateStageWindows } from './rules';
+import { MAX_PLAN_ORDER_DAYS, MarketRuleError, checkAcceptance, checkListingPlans, planTerms, checkMandate, classifyToken, committedKey, contractTotal, defaultMilestones, milestoneAmounts, milestonesFromPlan, splitIntoStages, validateMilestones, validateOffer, validateRequest, validateStageWindows } from './rules';
 import { HOLD_LIMIT_DAYS, MAX_STAGE_DAYS, holdUntil } from './stageMath';
 import type { ContractTerms, ContractView, ListingContent, MandateLimits, MilestoneTerm, Money, PartyProfile, SupplyOfferContent, SupplyRequestContent, TokenClassification, TokenContent } from './types';
 import { prepareTokenIssuance } from './xrpl';
@@ -147,6 +147,7 @@ export async function buildListing(state: MarketState, actor: Actor, listing: Li
     if (listing.tokenId) fail('A metered listing cannot be backed by a receipt token.');
   }
   if (listing.milestones) milestonesFromPlan(listing.milestones, actor.at.slice(0, 10));
+  checkListingPlans(listing);
   if (listing.tokenId) { const t = state.tokens.find((k) => k.content.tokenId === listing.tokenId) ?? fail('Unknown token.'); if ((t.balances[actor.partyId] ?? 0) <= 0) fail('You do not hold that token.'); }
   const note = guard(state, actor, 'marketplace.listing.publish', null, listing.categoryId);
   const exists = state.listings.some((l) => l.listingId === listing.listingId);
@@ -179,27 +180,42 @@ export async function buildInventoryAdjust(state: MarketState, actor: Actor, lis
   return [await tx('InventoryAdjusted', partyAddress(actor.partyId), listingAddress(listingId), { listingId, delta, reason })];
 }
 
-export async function buildOrder(state: MarketState, actor: Actor, listingId: string, quantity: number, deliveryDate?: string, evaluatorId?: string): Promise<{ contractId: string; txs: MarketTx[] }> {
+export async function buildOrder(state: MarketState, actor: Actor, listingId: string, quantity: number, deliveryDate?: string, evaluatorId?: string, planId?: string): Promise<{ contractId: string; txs: MarketTx[] }> {
   const l = state.listings.find((x) => x.listingId === listingId) ?? fail('Unknown listing.');
   party(state, actor.partyId);
   if (!l.open) fail('This listing is no longer available.');
   if (l.sellerId === actor.partyId) fail('You cannot buy your own listing.');
   if (!(quantity > 0)) fail('Quantity must be more than zero.');
   if (quantity > l.remaining) fail(`Only ${l.remaining} ${l.unit} left.`);
-  const total = contractTotal(l.pricePerUnit, quantity);
+  const plan = planTerms(l, planId);
+  if (plan.maxQuantity && quantity > plan.maxQuantity) fail(`Up to ${plan.maxQuantity} ${plan.unit} per order on this plan.`);
+  if (plan.periodDays && plan.periodDays * quantity > MAX_PLAN_ORDER_DAYS) fail(`One order covers up to ${MAX_PLAN_ORDER_DAYS} days of service (${plan.periodDays * quantity} asked): a deal is funded one 30-day stage at a time. Order again when it ends, or pay the provider's agent directly if it offers a longer prepaid plan.`);
+  const total = contractTotal(plan.pricePerUnit, quantity);
   assertAsset(actor, total);
   const note = guard(state, actor, 'marketplace.order.place', total, l.categoryId);
   const due = deliveryDate ?? new Date(Date.parse(actor.at) + l.leadDays * 86_400_000).toISOString().slice(0, 10);
   const contractId = newId('ct');
   const terms: ContractTerms = {
-    contractId, buyerId: actor.partyId, sellerId: l.sellerId, source: { kind: 'listing', listingId }, categoryId: l.categoryId, title: l.title, quantity, unit: l.unit,
-    pricePerUnit: l.pricePerUnit, total, milestones: l.metered ? meteredMilestones(quantity, l.unit, actor.at) : l.milestones ? milestonesFromPlan(l.milestones, actor.at.slice(0, 10)) : defaultMilestones(l.kind === 'production-contract' ? 'production-contract' : 'spot', actor.at.slice(0, 10), due), formedAt: actor.at,
+    contractId, buyerId: actor.partyId, sellerId: l.sellerId, source: { kind: 'listing', listingId }, categoryId: l.categoryId, title: l.title, quantity, unit: plan.unit,
+    pricePerUnit: plan.pricePerUnit, total,
+    milestones: l.metered ? meteredMilestones(quantity, l.unit, actor.at)
+      : plan.periodDays ? servicePeriodMilestones(plan.unit, quantity, plan.periodDays, actor.at)
+      : l.milestones ? milestonesFromPlan(l.milestones, actor.at.slice(0, 10)) : defaultMilestones(l.kind === 'production-contract' ? 'production-contract' : 'spot', actor.at.slice(0, 10), due),
+    formedAt: actor.at,
+    ...(plan.planId ? { planId: plan.planId } : {}),
     ...evaluatorFor(state, evaluatorId, actor.partyId, l.sellerId),
     ...(l.metered ? { rail: 'ledger-channel' as const } : {}),
   };
   if (l.metered && channelCapDrops(terms) <= 0n) fail('The cap is too small: order more units.');
   const formed = withFees(state, terms, actor);
   return { contractId, txs: [await tx('OrderPlaced', partyAddress(actor.partyId), contractAgreement(contractId), { contractId, terms: formed, ...note })] };
+}
+
+/** 16.8.0: a time-based plan order is one service period, split into stages of under 30 days (funded one at a time). */
+function servicePeriodMilestones(unit: string, quantity: number, periodDays: number, at: string): MilestoneTerm[] {
+  const start = at.slice(0, 10);
+  const end = new Date(Date.parse(start) + periodDays * quantity * 86_400_000).toISOString().slice(0, 10);
+  return splitIntoStages([{ index: 0, label: `Service for ${quantity} ${unit}`, share: 1, dueBy: end, evidence: 'The service was provided for the period (status page, signed records or a short report)', delivery: true }], start);
 }
 
 /**

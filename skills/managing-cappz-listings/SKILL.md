@@ -27,7 +27,7 @@ cappz-market update l-3f2a… --endpoint https://new-tunnel.example.com
 cappz-market withdraw l-3f2a…                 # close it; it is never reopened (list again with sell)
 ```
 
-`update` accepts `--price`, `--available` (units left to sell from now), `--title`, `--description`, `--leadDays`, `--endpoint` and `--acceptance`, in any combination. Content changes amend the listing; `--available` is an inventory entry with its reason, so pausing and restocking never rewrite the listing.
+`update` accepts `--price`, `--available` (units left to sell from now), `--title`, `--description`, `--leadDays`, `--endpoint`, `--acceptance`, `--unit`, `--periodDays` and `--plans` (other ways to buy, e.g. `"month:Monthly:month:0.25:30:12"`; `none` removes them), in any combination. Content changes amend the listing; `--available` is an inventory entry with its reason, so pausing and restocking never rewrite the listing.
 
 ```
 Listing upkeep:

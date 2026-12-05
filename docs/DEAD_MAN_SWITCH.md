@@ -22,7 +22,7 @@ Code: `@cappz/sdk/deadman` (`src/lib/deadman/`), the node agent `packages/cappz-
 
 `pending` (paid, not armed) → `armed` → `warning` (from `deadline − warnDays`) → `grace` (after the deadline) → `triggered`; or `cancelled` (PIN cancel); or `lapsed`.
 
-Payment: periods of 30 days, paid up front (1–12 at a time; anyone may renew). After the paid time, check-ins still count and a trigger due still releases for 30 more days; then the switch is `lapsed`: nothing is released and owner and trustees are told. A policy is refused when `checkInDays + graceDays` does not fit the paid time plus those 30 days, so every switch can trigger at least once.
+Payment (16.8.0): a year paid in advance (`{"plan": "year", "count": 1–100}`; 100 years is the lifetime plan) or a month at a time (`{"plan": "month", "count": 1–12}`); the node sets each price (CAPPZ's node: 1 XRP a year, 0.25 XRP a month; `GET /deadman/release-key/<id>` lists `plans` and `prices`). Check-ins stay as often as the policy says, monthly by default, whichever plan pays. The older `{"periods": n}` input still means months. Anyone may renew. After the paid time, check-ins still count and a trigger due still releases for 30 more days; then the switch is `lapsed`: nothing is released and owner and trustees are told. A policy is refused when `checkInDays + graceDays` does not fit the paid time plus those 30 days, so every switch can trigger at least once.
 
 ## Alerts (to the webhooks in the policy; ntfy.sh topics get plain text)
 
@@ -75,7 +75,7 @@ This is not legal advice. Control of an account passes on the ledger, but tax, e
 
 ## Running it on a node
 
-Set `CAPPZ_DEADMAN_SECRET` (32+ random characters) in `node.env`, optionally `CAPPZ_DEADMAN_PRICE_XRP` (default 1), `CAPPZ_DEADMAN_POLL_SECONDS`, `CAPPZ_DEADMAN_MAX_CONTENT_KB` (default 4096), and restart the agents. Data: `<CAPPZ_AGENT_DATA>/deadman/`. Test: `deno test --config deno.json --allow-read --allow-write --allow-env packages/cappz-edge-node/agents/deadman_server_test.ts`; rules: `npx vitest run src/test/deadman-switch.test.ts`.
+Set `CAPPZ_DEADMAN_SECRET` (32+ random characters) in `node.env`, optionally `CAPPZ_DEADMAN_PRICE_YEAR_XRP` (default 1) and `CAPPZ_DEADMAN_PRICE_MONTH_XRP` (default 0.25; `CAPPZ_DEADMAN_PRICE_XRP` is no longer read), `CAPPZ_DEADMAN_POLL_SECONDS`, `CAPPZ_DEADMAN_MAX_CONTENT_KB` (default 4096), and restart the agents. Data: `<CAPPZ_AGENT_DATA>/deadman/`. Test: `deno test --config deno.json --allow-read --allow-write --allow-env packages/cappz-edge-node/agents/deadman_server_test.ts`; rules: `npx vitest run src/test/deadman-switch.test.ts`.
 
 ## Replaces
 
