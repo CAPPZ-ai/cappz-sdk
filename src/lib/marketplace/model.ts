@@ -198,9 +198,7 @@ export async function buildOrder(state: MarketState, actor: Actor, listingId: st
   const terms: ContractTerms = {
     contractId, buyerId: actor.partyId, sellerId: l.sellerId, source: { kind: 'listing', listingId }, categoryId: l.categoryId, title: l.title, quantity, unit: plan.unit,
     pricePerUnit: plan.pricePerUnit, total,
-    milestones: l.metered ? meteredMilestones(quantity, l.unit, actor.at)
-      : plan.periodDays ? servicePeriodMilestones(plan.unit, quantity, plan.periodDays, actor.at)
-      : l.milestones ? milestonesFromPlan(l.milestones, actor.at.slice(0, 10)) : defaultMilestones(l.kind === 'production-contract' ? 'production-contract' : 'spot', actor.at.slice(0, 10), due),
+    milestones: orderMilestones(l, quantity, actor.at, due, plan.planId),
     formedAt: actor.at,
     ...(plan.planId ? { planId: plan.planId } : {}),
     ...evaluatorFor(state, evaluatorId, actor.partyId, l.sellerId),
@@ -209,6 +207,17 @@ export async function buildOrder(state: MarketState, actor: Actor, listingId: st
   if (l.metered && channelCapDrops(terms) <= 0n) fail('The cap is too small: order more units.');
   const formed = withFees(state, terms, actor);
   return { contractId, txs: [await tx('OrderPlaced', partyAddress(actor.partyId), contractAgreement(contractId), { contractId, terms: formed, ...note })] };
+}
+
+/**
+ * 16.8.0: the stages an order on this listing forms (buildOrder uses it; a buy screen previews with it): metered use,
+ * a time-based plan's service period, the listing's own schedule, or the category default. `due` is the delivery date.
+ */
+export function orderMilestones(l: Pick<ListingContent, 'metered' | 'unit' | 'milestones' | 'kind' | 'plans' | 'pricePerUnit' | 'periodDays'>, quantity: number, at: string, due: string, planId?: string): MilestoneTerm[] {
+  const plan = planTerms(l, planId);
+  return l.metered ? meteredMilestones(quantity, l.unit, at)
+    : plan.periodDays ? servicePeriodMilestones(plan.unit, quantity, plan.periodDays, at)
+    : l.milestones ? milestonesFromPlan(l.milestones, at.slice(0, 10)) : defaultMilestones(l.kind === 'production-contract' ? 'production-contract' : 'spot', at.slice(0, 10), due);
 }
 
 /** 16.8.0: a time-based plan order is one service period, split into stages of under 30 days (funded one at a time). */
