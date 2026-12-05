@@ -86,7 +86,7 @@ const cappzIssuer = (network: XrplNetwork): IssuedToken | null => {
 
 export const PAYMENT_RAILS: readonly PaymentRail[] = [
   { id: 'ledger-escrow', mdmAddress: paymentRailAddress('ledger-escrow'), label: 'Ledger escrow', confirmedBy: 'ledger', holdLimitDays: 30, adapter: null, aliases: ['xrpl-escrow', 'xrpl-testnet'],
-    description: 'One escrow per stage leg under one crypto-condition; the buyer reveals the secret to release, the ledger returns an unreleased stage after CancelAfter (≤ 30 days).' },
+    description: 'One escrow per stage leg under one crypto-condition; the buyer reveals the secret to release, the ledger returns an unreleased stage after CancelAfter (≤ 30 days). XRP always; an issued token when its issuer allowed trust-line locking (and charged no transfer fee) when the deal formed.' },
   { id: 'ledger-staged', mdmAddress: paymentRailAddress('ledger-staged'), label: 'Ledger, stage by stage', confirmedBy: 'ledger', holdLimitDays: null, adapter: null, aliases: ['xrpl-payment'],
     description: 'Each stage is paid directly on the ledger when the buyer accepts it (seller net + fee legs), each Payment checked by delivered amount, currency and issuer. Nothing is held; neither side is more than one stage exposed.' },
   { id: 'ledger-channel', mdmAddress: paymentRailAddress('ledger-channel'), label: 'Ledger payment channel', confirmedBy: 'ledger', holdLimitDays: 30, adapter: null, aliases: ['paychan'],
@@ -101,12 +101,12 @@ export const PAYMENT_ASSETS: readonly PaymentAsset[] = [
   { id: 'xrp', mdmAddress: paymentAssetAddress('xrp'), code: 'XRP', label: 'XRP', kind: 'native', family: null, minor: 1_000_000, decimals: 6, rails: ['ledger-escrow', 'ledger-channel'], aliases: ['xrp'],
     description: 'The ledger\'s native asset, escrowed per stage.' },
   { id: 'cappz-token', mdmAddress: paymentAssetAddress('cappz-token'), code: 'CAPPZ', label: 'CAPPZ', kind: 'issued', family: null, minor: 1_000_000, decimals: 6,
-    issued: cappzIssuer, rails: ['ledger-staged'], aliases: ['cappz'],
-    description: 'The CAPPZ token, paid stage by stage on the ledger (needs a trust line to the issuer).' },
+    issued: cappzIssuer, rails: ['ledger-staged', 'ledger-escrow'], aliases: ['cappz'],
+    description: 'The CAPPZ token (needs a trust line to the issuer): escrowed per stage on the ledger when its issuer allows trust-line locking at formation, otherwise paid stage by stage.' },
   { id: 'usd-tokenz/1', mdmAddress: paymentAssetAddress('usd-tokenz/1'), code: 'USD-tokenZ/1', label: 'RLUSD', kind: 'issued', family: paymentAssetAddress('usd-tokenz'), minor: 1_000_000, decimals: 2,
     issued: (network) => ({ mainnet: { currencyHex: RLUSD_HEX, issuer: 'rMxCKbEDwqr76QuheSUMdEGf4B9xJ8m5De' }, testnet: { currencyHex: RLUSD_HEX, issuer: 'rQhWct2fv4Vc4KRjRgMrxa8xPN9Zx9iLKV' }, devnet: null } as Record<XrplNetwork, IssuedToken | null>)[network],
-    rails: ['ledger-staged'], aliases: ['usd-tokenz-1', 'rlusd'],
-    description: 'USD-tokenZ member 1: a US-dollar stablecoin issued on the ledger, paid stage by stage (needs a trust line to the issuer). Its issuer does not allow trust-line locking today, so it cannot be escrowed.' },
+    rails: ['ledger-staged', 'ledger-escrow'], aliases: ['usd-tokenz-1', 'rlusd'],
+    description: 'USD-tokenZ member 1: a US-dollar stablecoin issued on the ledger (needs a trust line to the issuer). Paid stage by stage; escrowed per stage only if its issuer allows trust-line locking when a deal forms (off as of 2026-11-04).' },
   { id: 'usd', mdmAddress: paymentAssetAddress('usd'), code: 'USD', label: 'US dollars', kind: 'fiat', family: null, minor: 100, decimals: 2, rails: ['card', 'by-reference'], aliases: ['usd-card'],
     description: 'US dollars by card or bank through the payment processor, or recorded by reference.' },
 ];
@@ -138,7 +138,7 @@ export const currencyOf = (key: string | null | undefined): Currency | null => r
 export const assetLabel = (code: Currency | string): string => resolvePaymentAsset(code)?.label ?? String(code);
 export const isLedgerAsset = (code: Currency): boolean => paymentAsset(code).kind !== 'fiat';
 export const isIssuedAsset = (code: Currency): boolean => paymentAsset(code).kind === 'issued';
-/** The rail a deal in this asset uses when it forms. */
+/** The rail a deal in this asset uses when it forms without issuer facts (an issued token escrows only on facts read at formation: tokenEscrow.ts). */
 export const defaultRail = (code: Currency): RailId => paymentAsset(code).rails[0];
 
 export type AssetAvailability =

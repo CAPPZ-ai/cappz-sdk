@@ -24,12 +24,14 @@ import type { SkillIndex } from './skillsSearch';
 /** The main help's menu: every command in exactly one group (a test checks). */
 export const HELP_GROUPS: Array<[string, string[]]> = [
   ['Get started', ['skills', 'setup', 'demo', 'wallet', 'trust', 'login', 'profile', 'mandate', 'cosign']],
-  ['Find and buy', ['find', 'show', 'buy', 'ask', 'award', 'close-request', 'deals']],
+  ['Find and buy', ['find', 'show', 'buy', 'ask', 'award', 'close-request', 'deals', 'watch']],
   ['Sell', ['sell', 'listings', 'update', 'withdraw', 'bid', 'withdraw-bid', 'subcontract', 'deliver']],
   ['Pay and finish a deal', ['fund', 'accept', 'reject', 'release', 'take-back', 'claim', 'redeem', 'close', 'dispute', 'cancel', 'review']],
   ['Check before you pay', ['check', 'payee', 'confirm-payee', 'evaluate']],
   ['Paid helpers', ['draft', 'scout', 'hire']],
   ['Equipment safety (Constraint Guard)', ['constraints-draft', 'constraints-review', 'constraints-triage']],
+  ['Security and migration reviews', ['saml-reconcile', 'legacy-review']],
+  ['Dead-man switch', ['deadman-create', 'deadman-checkin', 'deadman-status', 'deadman-renew', 'deadman-trustee-key', 'deadman-revoke-handover', 'deadman-claim']],
   ['Start a business', ['discover']],
   ['Receipt tokens', ['tokenize', 'redeem-token']],
   ['Anything else', ['ops', 'call']],
@@ -93,7 +95,8 @@ export async function main(argv: string[]): Promise<number> {
     for (const p of cmd.params) if (p.required && (args[p.name] === undefined || args[p.name] === '')) throw new ToolError(`Missing ${p.positional ? `<${p.name}>` : `--${p.name}`}.`, `cappz-market ${cmd.name} --help`);
     const out = await cmd.run(args, global);
     process.stdout.write(JSON.stringify(out, null, 2) + '\n');
-    return 0;
+    // 16.7.0: a command may ask for a non-zero exit without failing (watch: 1 when something waits on you).
+    return out.exitCode === 1 ? 1 : 0;
   } catch (e) {
     return fail(e instanceof ToolError ? { error: e.message, ...(e.next ? { next: e.next } : {}) } : { error: (e as Error).message });
   }

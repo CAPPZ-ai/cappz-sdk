@@ -5,7 +5,8 @@
 // Accepts a signed record, a timestamp result {receipt, declarations?}, a webhook bundle {bundle, records, declarations?},
 // or a fair draw {draw, commitment, entries?} (15.47.0; --entries <list.txt|list.json> for a list sent only as a hash),
 // or a vault report {report, decisions?, alerts?} (15.49.0: vault-check, and the vault guard's period report),
-// or a key exposure report {report, details, vault?, plans} (16.2.0: key-exposure).
+// or a key exposure report {report, details, vault?, plans} (16.2.0: key-exposure),
+// or an XML validation result {report} (16.7.0: xml-validate; --message <file.xml> checks your copy's SHA-256).
 //   node verify.mjs --hash-entries list.txt   prints a list's entriesSha256 and count (one entry per line, trimmed, blanks dropped)
 // expected signer: the node key (64 hex), the declaring wallet's public key (66 hex), or its XRPL address (r…).
 // How a record is signed: txHash = sha256(canonical JSON of the record without
@@ -257,6 +258,8 @@ if (hashAt >= 0) {
 }
 const entriesAt = args.indexOf('--entries');
 const entriesArg = entriesAt > 0 ? args.splice(entriesAt, 2)[1] : null;
+const messageAt = args.indexOf('--message');
+const messageArg = messageAt > 0 ? args.splice(messageAt, 2)[1] : null;
 
 if (!args[0]) { console.log('usage: node verify.mjs <file.json> [expected signer: node key hex | wallet public key hex | XRPL address r…] [--evidence key-declarations.json] [--offline]'); exit(2); }
 const doc = JSON.parse(await readText(args[0]));
@@ -296,7 +299,15 @@ if (doc.bundle) {
   if (who.ok) check(`every record's key declared by the same wallet (${records.length - undeclared}/${records.length})`, undeclared === 0);
   console.log(`     period ${main.payload.periodStart} → ${main.payload.periodEnd}`);
 }
-if (doc.report && main.eventType === 'KeyExposureChecked') {
+if (doc.report && main.eventType === 'XmlMessageValidated') {
+  // 16.7.0 xml-validate: the node kept only the message's hash; your copy proves which message the result is about.
+  const p = main.payload ?? {};
+  console.log(`     ${p.messageType} (${p.namespace}): ${p.valid ? 'VALID against the schema' : `NOT valid, ${p.errorCount} error(s)`}`);
+  console.log(`     schema set ${p.schemaSet?.id} (manifest ${String(p.schemaSet?.manifestSha256).slice(0, 16)}…, entry ${p.schemaSet?.entry}), ${p.validator}`);
+  for (const e of (Array.isArray(p.errors) ? p.errors : []).slice(0, 20)) console.log(`     line ${e.line ?? '?'}${e.column ? `:${e.column}` : ''}  ${e.message}`);
+  if (messageArg) check(`${messageArg} is the validated message (SHA-256 ${String(p.messageSha256).slice(0, 16)}…)`, (await sha256(await readText(messageArg))) === p.messageSha256);
+  else console.log('     pass --message <file.xml> to check your copy is the message validated');
+} else if (doc.report && main.eventType === 'KeyExposureChecked') {
   // 16.2.0 key-exposure: the signed report names each account's posture and the hash of its full detail report.
   const p = main.payload ?? {};
   const rows = Array.isArray(p.accounts) ? p.accounts : [];

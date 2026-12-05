@@ -32,7 +32,7 @@ import type { XrplNetwork } from '../xrpl/ledgerCheck';
 import type { MarketState } from './replay';
 import type { ContractView } from './types';
 import { checkMandate, committedKey, milestoneAmounts, subcontractGate } from './rules';
-import { MAX_CHANNEL_SETTLE_DELAY, MIN_CHANNEL_SETTLE_DELAY, TF_CLOSE, channelCapDrops, contractRail, milestoneEscrowLegs, RIPPLE_EPOCH, stagePaymentLegs, verifyChannelClaim } from './settlement';
+import { MAX_CHANNEL_SETTLE_DELAY, MIN_CHANNEL_SETTLE_DELAY, TF_CLOSE, channelCapDrops, contractRail, escrowTokenOf, escrowedUnits, milestoneEscrowLegs, RIPPLE_EPOCH, stagePaymentLegs, verifyChannelClaim } from './settlement';
 import { assetLabel } from './paymentAssets';
 import { ledgerAmount } from './ledgerPayments';
 import { HOLD_LIMIT_DAYS } from './stageMath';
@@ -40,7 +40,8 @@ import { canonicalJson } from './counterpartyCheck';
 import { NOT_SIGNED, requestAuthDecision, type RequestAuth, type RequestAuthState, type RequestSignHook } from './agentRequestAuth';
 
 /**
- * fund/release/refund: XRP escrow legs (EscrowCreate/Finish/Cancel). pay: a stage paid directly on the ledger in an
+ * fund/release/refund: escrow legs (EscrowCreate/Finish/Cancel) — XRP, or (v16.7) an issued token whose issuer allowed
+ * trust-line locking when the deal formed, in exactly the currency and issuer frozen then. pay: a stage paid directly on the ledger in an
  * issued token (Payment, rail ledger-staged). channel: the buyer opening a metered deal's payment channel
  * (PaymentChannelCreate, rail ledger-channel). claim: a PaymentChannelClaim on that channel — the seller redeeming a
  * buyer-signed claim (optionally closing), or either party closing it.
@@ -215,7 +216,7 @@ export async function evaluateSigningIntent(state: MarketState, intent: SigningI
   if (!contract) return { approved: false, reasons: [...r, { code: 'no-contract', message: `No contract ${intent.contractId} on the ${intent.network} market.` }] };
   const rail = contractRail(contract);
   const channelAction = action === 'channel' || action === 'claim';
-  if (action === 'pay' ? rail !== 'ledger-staged' : channelAction ? rail !== 'ledger-channel' : rail !== 'ledger-escrow') no(action === 'pay' ? 'not-staged' : channelAction ? 'not-channel' : 'not-xrp', `This contract is priced in ${assetLabel(contract.total.currency)} and settles on ${rail}; ${action === 'pay' ? 'it is not paid stage by stage on the ledger' : channelAction ? 'it is not a metered deal paid through a ledger channel' : 'it does not settle by XRPL escrow'}.`);
+  if (action === 'pay' ? rail !== 'ledger-staged' : channelAction ? rail !== 'ledger-channel' : rail !== 'ledger-escrow') no(action === 'pay' ? 'not-staged' : channelAction ? 'not-channel' : 'not-xrp', `This contract is priced in ${assetLabel(contract.total.currency)} and settles on ${rail}; ${action === 'pay' ? 'it is not paid stage by stage on the ledger' : channelAction ? 'it is not a metered deal paid through a ledger channel' : 'it does not settle by ledger escrow'}.`);
   const buyer = state.parties.get(contract.buyerId); const seller = state.parties.get(contract.sellerId);
   const buyerAccount = buyer?.xrplAccount ?? null; const sellerAccount = seller?.xrplAccount ?? null;
   if (!buyerAccount) no('buyer-no-account', 'The buyer has no XRPL account on their profile.');
@@ -342,11 +343,18 @@ export async function evaluateSigningIntent(state: MarketState, intent: SigningI
     if (!current || current.index !== intent.milestone) no('not-current-stage', `Milestone ${intent.milestone} is not the stage to fund now${current ? ` (stage ${current.index} is)` : ''}.`);
     if (escrow) no('already-funded', `Milestone ${intent.milestone} is already escrowed (${escrow.txHash}).`);
     { const gate = subcontractGate(state.contracts, contract, intent.milestone); if (gate) no('parent-not-released', gate); }
-    destination = String(tx.Destination ?? ''); amountDrops = typeof tx.Amount === 'string' ? tx.Amount : null;
-    if (amountDrops === null || !/^\d+$/.test(amountDrops)) no('amount-not-xrp', 'Amount must be XRP drops (a string of digits).');
-    if (sellerAccount) {
+    destination = String(tx.Destination ?? '');
+    // v16.7: a token deal escrows exactly the currency and issuer frozen at formation (tokenEscrow), compared by value.
+    const token = escrowTokenOf(contract);
+    const tokenDeal = contract.total.currency !== 'XRP';
+    const units = escrowedUnits(tx.Amount, token);
+    amountDrops = units === null ? null : units.toString();
+    if (tokenDeal && !token) no('not-escrowable', `This ${assetLabel(contract.total.currency)} deal carries no issuer facts from formation, so it is not escrowed on the ledger.`);
+    else if (units === null) no(token ? 'amount-not-token' : 'amount-not-xrp', token ? `Amount must be ${assetLabel(token.code)} issued by ${token.issuer} (currency ${token.currencyHex}), the token this deal froze at formation.` : 'Amount must be XRP drops (a string of digits).');
+    if (sellerAccount && !(tokenDeal && !token)) {
       const legs = milestoneEscrowLegs(contract, intent.milestone, sellerAccount);
-      if (!legs.some((l) => l.account === destination && l.drops === amountDrops)) no('leg-mismatch', `No leg of milestone ${intent.milestone} pays ${amountDrops ?? '?'} drops to ${destination || '?'}; the deal's legs are ${legs.map((l) => `${l.drops} → ${l.account} (${l.label})`).join(', ')}.`);
+      const unit = token ? ` units of ${assetLabel(token.code)}` : ' drops';
+      if (!legs.some((l) => l.account === destination && l.drops === amountDrops)) no('leg-mismatch', `No leg of milestone ${intent.milestone} pays ${amountDrops ?? '?'}${unit} to ${destination || '?'}; the deal's legs are ${legs.map((l) => `${l.drops}${unit} → ${l.account} (${l.label})`).join(', ')}.`);
     }
     if (!isCondition(tx.Condition)) no('no-condition', 'The escrow must be locked by a PREIMAGE-SHA-256 condition (32-byte secret).');
     const cancelAfter = Number(tx.CancelAfter);

@@ -29,12 +29,20 @@ import type { MarketplaceVerb } from './marketplaceVerbs';
 import { assertFeesFit, contractFeePlan, feeTermsFor, fromUnits, type FeeQuote } from './fees';
 import { assetAvailability, assetLabel, defaultRail, isLedgerAsset, paymentAsset, resolvePaymentAsset } from './paymentAssets';
 import { checkLedgerPayment } from './ledgerPayments';
+import { tokenEscrowBasisProblems, type TokenEscrowBasis } from './tokenEscrow';
+import { escrowTokenOf, escrowedUnits } from './settlement';
 import { CHANNEL_SETTLE_DELAY, channelCapDrops, channelFeeQuote, channelIdOf, checkChannelClaim, checkChannelCreate, contractRail, payChannelNode, stagePaymentLegs, unitsForDrops } from './settlement';
 import { agentKeyState, profileKeyProblems } from './agentKeys';
 import { principalCredentialProblems } from './principalCredential';
 
 export interface Actor { partyId: string; at: string; /** Grantor co-signature for agent actions above the mandate's approval threshold. */ coSignedBy?: string;
-  /** The market's network (one market per network). When set, prices in an asset not offered there are refused. */ network?: XrplNetwork }
+  /** The market's network (one market per network). When set, prices in an asset not offered there are refused. */ network?: XrplNetwork;
+  /**
+   * v16.7, formation only: the token issuer's facts read from the validated ledger now (tokenEscrow.readTokenEscrowBasis,
+   * state `escrowable`). A deal in that token then freezes the ledger-escrow rail with these facts; without them it is
+   * paid stage by stage, as before.
+   */
+  tokenEscrow?: TokenEscrowBasis }
 
 const fail = (msg: string): never => { throw new MarketRuleError(msg); };
 export const newId = (prefix: string) => `${prefix}-${Array.from(crypto.getRandomValues(new Uint8Array(6)), (b) => b.toString(16).padStart(2, '0')).join('')}`;
@@ -44,14 +52,26 @@ const tx = (eventType: MarketTx['eventType'], sourceAddress: string, targetAddre
  * Form contract terms: split steps longer than the 30-day hold into stages, copy the fee schedule in force, and
  * refuse terms whose fees exceed a stage.
  */
-function withFees(state: MarketState, terms: ContractTerms): ContractTerms {
+function withFees(state: MarketState, terms: ContractTerms, actor?: Pick<Actor, 'network' | 'tokenEscrow'>): ContractTerms {
   const milestones = splitIntoStages(terms.milestones, terms.formedAt);
   validateMilestones(milestones);
   validateStageWindows(milestones, terms.formedAt);
   // The rail is frozen with the terms: XRP escrows per stage, issued tokens are paid stage by stage, USD keeps its choice of processor or reference.
   // A metered deal asks for the channel rail; any requested rail must be one the asset settles on.
   if (terms.rail && !paymentAsset(terms.total.currency).rails.includes(terms.rail)) fail(`${assetLabel(terms.total.currency)} does not settle on ${terms.rail}.`);
-  const t = { ...terms, milestones, fees: feeTermsFor(state.fees, 'marketplace'), ...(terms.rail ? { rail: terms.rail } : isLedgerAsset(terms.total.currency) ? { rail: defaultRail(terms.total.currency) } : {}) };
+  // v16.7: an issued token escrows per stage only on issuer facts read from the ledger at formation (frozen in the terms);
+  // a subcontract on a token-escrow parent inherits the parent's facts unless fresh ones are given.
+  const code = terms.total.currency;
+  const issued = paymentAsset(code).kind === 'issued';
+  let tokenEscrow: TokenEscrowBasis | undefined;
+  if (issued && (terms.rail === 'ledger-escrow' || (!terms.rail && actor?.tokenEscrow))) {
+    tokenEscrow = actor?.tokenEscrow ?? terms.tokenEscrow;
+    const problems = tokenEscrowBasisProblems(tokenEscrow, code, actor?.network);
+    if (problems.length) fail(`${assetLabel(code)} cannot be escrowed on the ledger for this deal: ${problems.join(' ')}`);
+  }
+  const rail = terms.rail ?? (tokenEscrow ? 'ledger-escrow' as const : isLedgerAsset(code) ? defaultRail(code) : undefined);
+  const { tokenEscrow: _drop, ...rest } = terms;
+  const t: ContractTerms = { ...rest, milestones, fees: feeTermsFor(state.fees, 'marketplace'), ...(rail ? { rail } : {}), ...(tokenEscrow ? { tokenEscrow } : {}) };
   assertFeesFit(contractFeePlan(t));
   return t;
 }
@@ -178,7 +198,7 @@ export async function buildOrder(state: MarketState, actor: Actor, listingId: st
     ...(l.metered ? { rail: 'ledger-channel' as const } : {}),
   };
   if (l.metered && channelCapDrops(terms) <= 0n) fail('The cap is too small: order more units.');
-  const formed = withFees(state, terms);
+  const formed = withFees(state, terms, actor);
   return { contractId, txs: [await tx('OrderPlaced', partyAddress(actor.partyId), contractAgreement(contractId), { contractId, terms: formed, ...note })] };
 }
 
@@ -246,7 +266,7 @@ export async function buildAward(state: MarketState, actor: Actor, requestId: st
   const total = contractTotal(o.pricePerUnit, qty);
   const note = guard(state, actor, 'marketplace.offer.award', total, r.categoryId);
   const contractId = newId('ct');
-  const terms = withFees(state, { contractId, buyerId: r.buyerId, sellerId: o.sellerId, source: { kind: 'request', requestId, offerId }, categoryId: r.categoryId, title: r.title, quantity: qty, unit: r.unit, pricePerUnit: o.pricePerUnit, total, milestones: o.milestones, formedAt: actor.at, ...evaluatorFor(state, evaluatorId, r.buyerId, o.sellerId) });
+  const terms = withFees(state, { contractId, buyerId: r.buyerId, sellerId: o.sellerId, source: { kind: 'request', requestId, offerId }, categoryId: r.categoryId, title: r.title, quantity: qty, unit: r.unit, pricePerUnit: o.pricePerUnit, total, milestones: o.milestones, formedAt: actor.at, ...evaluatorFor(state, evaluatorId, r.buyerId, o.sellerId) }, actor);
   return { contractId, txs: [await tx('SupplyAwarded', partyAddress(actor.partyId), contractAgreement(contractId), { contractId, requestId, offerId, terms, ...note })] };
 }
 
@@ -312,9 +332,9 @@ export async function buildSubcontract(state: MarketState, actor: Actor, parentC
   const contractId = newId('ct');
   const terms: ContractTerms = {
     contractId, buyerId: actor.partyId, sellerId: sub.partyId, source: { kind: 'subcontract' }, categoryId: parent.categoryId, title: input.title.trim(), quantity: input.quantity, unit: input.unit ?? parent.unit,
-    pricePerUnit: input.pricePerUnit, total, milestones: ms, formedAt: actor.at, ...(parent.rail ? { rail: parent.rail } : {}), ...evaluatorFor(state, input.evaluatorId, actor.partyId, sub.partyId),
+    pricePerUnit: input.pricePerUnit, total, milestones: ms, formedAt: actor.at, ...(parent.rail ? { rail: parent.rail } : {}), ...(parent.tokenEscrow ? { tokenEscrow: parent.tokenEscrow } : {}), ...evaluatorFor(state, input.evaluatorId, actor.partyId, sub.partyId),
   };
-  const formed = withFees(state, terms);
+  const formed = withFees(state, terms, actor);
   if (contractRail(formed) !== contractRail(parent)) fail(`A subcontract settles on the parent's rail (${contractRail(parent)}), not ${contractRail(formed)}.`);
   // The link is written by the parent's seller (the public log accepts a party's TXs only from its own address) into the
   // parent's HD child slot; replay joins it to the terms after the pass, so the batch's shared timestamp does not matter.
@@ -594,7 +614,10 @@ function ledgerAccounts(state: MarketState, c: { buyerId: string; sellerId: stri
 export async function buildFundOnLedger(state: MarketState, actor: Actor, contractId: string, policy: SettlementPolicy, checks: Array<{ milestone: number; lt: LedgerTx; condition: string; /** The escrow secret, sealed under the buyer's own session-wallet key: only the buyer can reveal it. */ sealedSecret?: Record<string, unknown> }>): Promise<MarketTx[]> {
   const c = contract(state, contractId);
   if (c.buyerId !== actor.partyId) fail('Only the buyer funds escrow.');
-  if (contractRail(c) !== 'ledger-escrow') fail(`On-ledger escrow is for XRP-priced contracts; this one settles on ${contractRail(c)}.`);
+  if (contractRail(c) !== 'ledger-escrow') fail(`On-ledger escrow is for XRP-priced contracts and token deals formed on the ledger-escrow rail; this one settles on ${contractRail(c)}.`);
+  const token = escrowTokenOf(c);
+  if (c.total.currency !== 'XRP' && !token) fail(`This ${assetLabel(c.total.currency)} deal has no issuer facts frozen at formation, so it is not escrowed on the ledger.`);
+  const code = c.total.currency;
   const { buyer, seller } = ledgerAccounts(state, c);
   const amounts = milestoneAmounts(c.total.amount, c.milestones);
   const out: MarketTx[] = [];
@@ -608,10 +631,10 @@ export async function buildFundOnLedger(state: MarketState, actor: Actor, contra
     const legs = milestoneEscrowLegs(c, milestone, seller);
     const used = new Set<LedgerTx>();
     const funded = legs.map((leg) => {
-      const k = group.find((g) => !used.has(g.lt) && g.lt.destination === leg.account && String(g.lt.fields.Amount) === leg.drops)
-        ?? fail(`Milestone ${milestone + 1}: no EscrowCreate for the ${leg.label} leg (${leg.drops} drops to ${leg.account}).`);
+      const k = group.find((g) => !used.has(g.lt) && g.lt.destination === leg.account && escrowedUnits(g.lt.fields.Amount, token) === BigInt(leg.drops))
+        ?? fail(`Milestone ${milestone + 1}: no EscrowCreate for the ${leg.label} leg (${token ? `${leg.drops} units of ${assetLabel(code)}` : `${leg.drops} drops`} to ${leg.account}).`);
       used.add(k.lt);
-      const problems = checkEscrowCreate(k.lt, { network: policy.network, contractId, milestone, buyerAccount: buyer, sellerAccount: leg.account, drops: leg.drops, condition });
+      const problems = checkEscrowCreate(k.lt, { network: policy.network, contractId, milestone, buyerAccount: buyer, sellerAccount: leg.account, drops: leg.drops, condition, token });
       if (problems.length) fail(`Milestone ${milestone + 1}${leg.role === 'fee' ? ` (${leg.label} fee leg)` : ''}: ${problems.join(' ')}`);
       return { leg, lt: k.lt, sealedSecret: k.sealedSecret };
     });
@@ -625,9 +648,9 @@ export async function buildFundOnLedger(state: MarketState, actor: Actor, contra
     const stageCfg = { fundedAt, stageDueBy: planned > lastDay ? lastDay : planned < fundedAt.slice(0, 10) ? fundedAt.slice(0, 10) : planned, holdUntil: cancelAt };
     const sealedSecret = funded.find((f) => f.sealedSecret)?.sealedSecret;
     const feeEscrows = funded.filter((f) => f.leg.role === 'fee').map((f) => ({ account: f.leg.account, label: f.leg.label, drops: f.leg.drops, txHash: f.lt.hash, sequence: escrowSequenceOf(f.lt) }));
-    const note = guard(state, actor, 'marketplace.escrow.fund', { amount: amounts[milestone], currency: 'XRP' }, c.categoryId);
-    out.push(await tx('EscrowFunded', partyAddress(actor.partyId), contractEscrow(contractId), { contractId, amount: amounts[milestone], currency: 'XRP', rail: 'xrpl-escrow', milestone, network: main.lt.network, txHash: main.lt.hash, sequence: escrowSequenceOf(main.lt), condition, ledgerIndex: main.lt.ledgerIndex, checkedAt: main.lt.checkedAt, feeEscrows, ...stageCfg, ...(sealedSecret ? { sealedSecret } : {}), ...note }));
-    for (const f of funded) out.push(await tx('PaymentConfirmed', partyAddress(actor.partyId), contractEscrow(contractId), { contractId, amount: Number(f.leg.drops) / DROPS_PER_XRP, rail: 'xrpl-escrow', leg: f.leg.role, to: f.leg.account, reference: f.lt.hash, validated: true, network: f.lt.network, ledgerIndex: f.lt.ledgerIndex, checkedAt: f.lt.checkedAt }));
+    const note = guard(state, actor, 'marketplace.escrow.fund', { amount: amounts[milestone], currency: code }, c.categoryId);
+    out.push(await tx('EscrowFunded', partyAddress(actor.partyId), contractEscrow(contractId), { contractId, amount: amounts[milestone], currency: code, rail: 'xrpl-escrow', ...(token ? { token: { currency: token.currencyHex, issuer: token.issuer } } : {}), milestone, network: main.lt.network, txHash: main.lt.hash, sequence: escrowSequenceOf(main.lt), condition, ledgerIndex: main.lt.ledgerIndex, checkedAt: main.lt.checkedAt, feeEscrows, ...stageCfg, ...(sealedSecret ? { sealedSecret } : {}), ...note }));
+    for (const f of funded) out.push(await tx('PaymentConfirmed', partyAddress(actor.partyId), contractEscrow(contractId), { contractId, amount: token ? fromUnits(Number(f.leg.drops), code) : Number(f.leg.drops) / DROPS_PER_XRP, rail: 'xrpl-escrow', leg: f.leg.role, to: f.leg.account, reference: f.lt.hash, validated: true, network: f.lt.network, ledgerIndex: f.lt.ledgerIndex, checkedAt: f.lt.checkedAt }));
   }
   return out;
 }
@@ -658,7 +681,8 @@ export async function buildSettleOnLedger(state: MarketState, actor: Actor, cont
     if (st === 'released') fail('This milestone is already recorded as released.');
     if (st !== 'affirmed') fail('The buyer has not accepted this milestone; a finished escrow without acceptance should be disputed.');
     const q = contractFeePlan(c).milestones[milestone];
-    const out = [await tx('EscrowReleased', partyAddress(actor.partyId), contractEscrow(contractId), { contractId, milestone, amount, to: c.sellerId, netToSeller: fromUnits(q.netUnits, 'XRP'), fee: fromUnits(q.feeUnits, 'XRP'), ...onLedger })];
+    const code = c.total.currency === 'XRP' || escrowTokenOf(c) ? c.total.currency : 'XRP';
+    const out = [await tx('EscrowReleased', partyAddress(actor.partyId), contractEscrow(contractId), { contractId, milestone, amount, to: c.sellerId, netToSeller: fromUnits(q.netUnits, code), fee: fromUnits(q.feeUnits, code), ...onLedger })];
     if (legs.length) out.push(await feeChargedTx(partyAddress(actor.partyId), c, q, milestone, 'validated', legs.map(({ f, flt }) => ({ account: f.account, label: f.label, units: Number(f.drops), bps: q.payLegs.find((l) => l.account === f.account)?.bps ?? 0, escrowTxHash: f.txHash, txHash: flt.hash, ledgerIndex: flt.ledgerIndex, checkedAt: flt.checkedAt })), { network: lt.network }));
     return out;
   }

@@ -30,6 +30,8 @@ deno run -A packages/cappz-edge-node/tools/php-port.ts cutover --route "GET /api
 deno run -A packages/cappz-edge-node/tools/php-port.ts rollback --route "GET /api/orders.php" --operator operator.json --because "..."
 ```
 
+**A second opinion on the evidence (paid, signed).** `cappz-market legacy-review --inventory port/inventory.json` returns an ordered porting plan: waves, blocking tables, effort by a stated assumption, and traffic share. Only the inventory is sent, never the code. `--routes reports.json` (from `php-port.ts reports`) returns cut-over-now with the exact command, fix with grouped differences, or keep-shadowing with an ETA. `--verifier` covers a KeyZ Gate shadow report. Price: 1 XRP. Skill: [retiring-legacy-apps](../skills/retiring-legacy-apps/SKILL.md).
+
 ## Where each part of a PHP app goes
 
 | PHP | CAPPZ |

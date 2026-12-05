@@ -13,6 +13,7 @@ Bundled license information:
 @noble/curves/abstract/montgomery.js:
 @noble/curves/abstract/oprf.js:
 @noble/curves/ed25519.js:
+@noble/curves/nist.js:
   /*! noble-curves - MIT License (c) 2022 Paul Miller (paulmillr.com) */
 
 @scure/bip32/index.js:

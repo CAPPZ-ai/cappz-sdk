@@ -47,6 +47,15 @@
  * incident triage (both rules only). Inputs are reports the operator's own guard
  * and reconciliation produced, checked against their reportHash; nothing here
  * reaches a controller or holds an operator key.
+ *
+ * v16-07-00: two more rules-only agents. /<net>/saml reconciles a SaaS's SSO
+ * logins against the IdP's issuances (samlAdvisor.ts on samlReconcile.ts):
+ * identifiers arrive as salted hashes made on the buyer's computer (clear ones
+ * are refused), the records travel beside the stored input and are never
+ * kept; the job stores only their hashes and counts. /<net>/legacy reviews
+ * move-off-legacy evidence (retireAdvisor.ts): a KeyZ Gate shadow report, route
+ * shadow reports or a php-port inventory (no source code) → retire / cut over /
+ * fix / keep shadowing, with the exact step.
  */
 import { isValidClassicAddress } from 'xrpl';
 import { createPaidAgent, SCHEDULE_PRESETS, type JobEvent, type JobStore } from '../../src/lib/agentKit/paidAgent';
@@ -73,6 +82,9 @@ import { runPayeeConfirmation, signPayeeReport, type PayeeConfirmRequest } from 
 import type { MarketTxLike } from '../../src/lib/marketplace/ledger';
 import type { AgentOffer } from '../../src/lib/agentKit/paidAgent';
 import type { ModelEnv, ModelPorts } from './modelPorts';
+import { reconcileSamlLogins } from '../../src/lib/identity/samlReconcile';
+import { adviseSamlReconcile, checkHashedRecords, MAX_SAML_BODY, MAX_SAML_RECORDS, signSamlReport, type SamlJobRecords } from '../../src/lib/identity/samlAdvisor';
+import { checkLegacyInput, reviewLegacy, signLegacyReview } from '../../src/lib/legacyPort/retireAdvisor';
 
 /**
  * Model ports are registered by the deploy entry (main.ts → modelPorts.ts), so this module, its tests and anyone
@@ -105,6 +117,9 @@ export interface Env {
   PRICE_ENVELOPE_XRP?: string;
   PRICE_REVIEW_XRP?: string;
   PRICE_TRIAGE_XRP?: string;
+  /** v16-07-00 SAML reconciliation and legacy retirement reviewer. */
+  PRICE_SAML_XRP?: string;
+  PRICE_LEGACY_XRP?: string;
   /** Largest deliverable the evaluator reads, in bytes (default 512 KB; never above MAX_DELIVERABLE_BYTES). */
   MAX_DELIVERABLE_BYTES?: string;
   /** v15-38-00 payee confirmation: the service fee (to AGENT_PAY_TO_*) and the platform fee (to PAY_TO_*), in XRP. */
@@ -204,11 +219,11 @@ function agentFor(env: Env, network: Net) {
 
 /* ── v15-32-00: stage evaluator, listing drafter, subcontract scout ───────────────────────────────────── */
 
-export type AgentName = 'evaluate' | 'draft' | 'scout' | 'envelope' | 'review' | 'triage';
-export const AGENT_NAMES: AgentName[] = ['evaluate', 'draft', 'scout', 'envelope', 'review', 'triage'];
+export type AgentName = 'evaluate' | 'draft' | 'scout' | 'envelope' | 'review' | 'triage' | 'saml' | 'legacy';
+export const AGENT_NAMES: AgentName[] = ['evaluate', 'draft', 'scout', 'envelope', 'review', 'triage', 'saml', 'legacy'];
 const agentPayTo = (env: Env, network: Net) => (network === 'mainnet' ? env.AGENT_PAY_TO_MAINNET || env.PAY_TO_MAINNET : env.AGENT_PAY_TO_TESTNET || env.PAY_TO_TESTNET);
-const PRICE_DEFAULT: Record<AgentName, string> = { evaluate: '0.05', draft: '0.02', scout: '0.05', envelope: '0.05', review: '0.02', triage: '0.02' };
-export const agentPrice = (env: Env, name: AgentName) => Number(({ evaluate: env.PRICE_EVALUATE_XRP, draft: env.PRICE_DRAFT_XRP, scout: env.PRICE_SCOUT_XRP, envelope: env.PRICE_ENVELOPE_XRP, review: env.PRICE_REVIEW_XRP, triage: env.PRICE_TRIAGE_XRP } as Record<AgentName, string | undefined>)[name] || PRICE_DEFAULT[name]);
+const PRICE_DEFAULT: Record<AgentName, string> = { evaluate: '0.05', draft: '0.02', scout: '0.05', envelope: '0.05', review: '0.02', triage: '0.02', saml: '2', legacy: '1' };
+export const agentPrice = (env: Env, name: AgentName) => Number(({ evaluate: env.PRICE_EVALUATE_XRP, draft: env.PRICE_DRAFT_XRP, scout: env.PRICE_SCOUT_XRP, envelope: env.PRICE_ENVELOPE_XRP, review: env.PRICE_REVIEW_XRP, triage: env.PRICE_TRIAGE_XRP, saml: env.PRICE_SAML_XRP, legacy: env.PRICE_LEGACY_XRP } as Record<AgentName, string | undefined>)[name] || PRICE_DEFAULT[name]);
 const maxBytes = (env: Env) => Math.min(MAX_DELIVERABLE_BYTES, Number(env.MAX_DELIVERABLE_BYTES || 512_000));
 const base64ToBytes = (b64: string) => { const bin = atob(b64.replace(/\s+/g, '')); const out = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i); return out; };
 
@@ -281,6 +296,8 @@ export const AGENT_SKILLS: Record<AgentName | 'check' | 'payee', { skill: string
   envelope: { skill: `${SDK}tree/main/skills/securing-control-systems`, guide: `${SDK}blob/main/docs/CONSTRAINT_GUARD.md#marketplace-agents` },
   review: { skill: `${SDK}tree/main/skills/securing-control-systems`, guide: `${SDK}blob/main/docs/CONSTRAINT_GUARD.md#marketplace-agents` },
   triage: { skill: `${SDK}tree/main/skills/monitoring-constraints`, guide: `${SDK}blob/main/docs/CONSTRAINT_GUARD.md#marketplace-agents` },
+  saml: { skill: `${SDK}tree/main/skills/monitoring-saml-logins` },
+  legacy: { skill: `${SDK}tree/main/skills/retiring-legacy-apps`, guide: `${SDK}blob/main/docs/MOVE_OFF_PHP.md` },
 };
 const SKILL_INDEX = `${SDK}blob/main/skills/index.json`;
 
@@ -310,6 +327,16 @@ const AGENT_TEXT: Record<AgentName, { name: string; description: (env: Env) => s
     description: () => 'Send a constraint reconciliation report; get the severity, what the pattern of findings most likely means (each marked strong or possible), and ordered actions — contain, preserve evidence, verify, recover, notify. Rules only, signed; it never touches equipment. Rules: github.com/CAPPZ-ai/cappz-sdk/blob/main/src/lib/constraints/advisor.ts',
     howToUse: 'cappz-market constraints-triage --report report.json — or POST /jobs {"input": {"report": {…}}}',
   },
+  saml: {
+    name: 'CAPPZ SAML login reconciliation',
+    description: () => 'Did anyone log in to your SaaS with a SAML assertion your identity provider never issued? Send your IdP sign-in export and the SaaS SSO login export, with every subject, assertion ID, session ID and IP hashed on your computer (cappz-market saml-reconcile does it; clear identifiers are refused). Get a signed report: each login matched, orphan (never issued), reused (replayed) or a coverage gap, with severity, what the pattern most likely means and ordered actions (contain, preserve, verify, recover). The logs are not stored. Rules only. Rules: github.com/CAPPZ-ai/cappz-sdk/blob/main/src/lib/identity/samlReconcile.ts',
+    howToUse: 'cappz-market saml-reconcile --issued okta.json --logins saas.csv --login-map map.json — or POST /jobs {"input": {}, "records": {"issued": [...hashed], "logins": [...hashed]}} → pay → GET /jobs/<id>/stages/0/result',
+  },
+  legacy: {
+    name: 'CAPPZ legacy retirement reviewer',
+    description: () => 'Moving off PHP or a legacy signature check? Send the evidence your own tools produced — a KeyZ Gate shadow report, route shadow reports, or a php-port inventory (no source code) — and get, signed: retire now or cut over now (with the exact command), fix (mismatch locations grouped, with the compare rule that accepts a harmless difference), or keep shadowing with an ETA at your traffic; for an inventory, an ordered porting plan by wave with blocking tables, effort and traffic share. Reports are checked against their reportHash. Rules only. Rules: github.com/CAPPZ-ai/cappz-sdk/blob/main/src/lib/legacyPort/retireAdvisor.ts',
+    howToUse: 'cappz-market legacy-review --verifier report.json | --routes reports.json | --inventory inventory.json — or POST /jobs {"input": {"kind": "verifier"|"routes"|"inventory", …}} → pay → GET /jobs/<id>/stages/0/result',
+  },
   scout: {
     name: 'CAPPZ subcontract scout',
     description: (env) => `For a contract you sell on: which parts to subcontract, who on the market could do them (search plus replayed reputation, never the buyer or you), and a ready cappz-market subcontract command for each, within what is unreleased and serving open milestones only. Planned by ${modelPorts(env).planner ? `a model (${modelPorts(env).model}), checked by the marketplace rules` : 'the marketplace rules (one package per open milestone)'}. Nothing is formed. Rules: github.com/CAPPZ-ai/cappz-sdk/blob/main/src/lib/marketplace/subcontractScout.ts`,
@@ -318,7 +345,7 @@ const AGENT_TEXT: Record<AgentName, { name: string; description: (env: Env) => s
 };
 
 /** One of the v15-32-00 paid agents; `evaluate` gets the request's file through `file` (absent on later requests: never stored). */
-export function namedAgent(env: Env, network: Net, name: AgentName, file?: { target: EvaluationTarget; bytes: Uint8Array }) {
+export function namedAgent(env: Env, network: Net, name: AgentName, file?: { target: EvaluationTarget; bytes: Uint8Array }, records?: SamlJobRecords) {
   const ports = modelPorts(env);
   return createPaidAgent({
     offer: { name: `${AGENT_TEXT[name].name} (${network})`, description: AGENT_TEXT[name].description(env), payTo: agentPayTo(env, network), network, currency: 'XRP', price: agentPrice(env, name), stages: SCHEDULE_PRESETS['on-completion'].stages },
@@ -343,6 +370,12 @@ export function namedAgent(env: Env, network: Net, name: AgentName, file?: { tar
       }
       if (name === 'review') return JSON.stringify(signAdvice({ ...reviewShadow(await reviewInput(input)), at: now }, env.CHECK_SIGNING_SEED), null, 2);
       if (name === 'triage') return JSON.stringify(signAdvice({ ...triageIncident(await triageInput(input)), at: now }, env.CHECK_SIGNING_SEED), null, 2);
+      if (name === 'saml') {
+        if (!records) throw new Error('The logs are not kept between requests: open a new job with the records to reconcile them.');
+        const report = await reconcileSamlLogins(records.issued, records.logins, records.options);
+        return JSON.stringify(signSamlReport({ report, advice: adviseSamlReconcile(report), at: now, network }, env.CHECK_SIGNING_SEED), null, 2);
+      }
+      if (name === 'legacy') return JSON.stringify(signLegacyReview({ review: await reviewLegacy(await checkLegacyInput(input)), at: now, network }, env.CHECK_SIGNING_SEED), null, 2);
       const i = scoutInput(input);
       const state = await marketState(env, network, true);
       if (!state) throw new Error('The marketplace log could not be read just now; the scout is retried.');
@@ -377,7 +410,21 @@ export async function openNamedJob(env: Env, network: Net, name: AgentName, req:
     const done = await agent.work(opened.job.jobId);
     return { code: 201, body: { job: done, pay: (await agent.job(opened.job.jobId))?.pay ?? opened.pay, criteria: target.source, notes: target.notes } };
   }
+  if (name === 'saml') {
+    const raw = await readBounded(req, MAX_SAML_BODY);
+    if (!raw) return { code: 413, body: { error: `Request over ${MAX_SAML_BODY / 1024 / 1024} MB (at most ${MAX_SAML_RECORDS} records per side in one run): split the period with cappz-market saml-reconcile --split. Nothing was opened or charged.` } };
+    let body: { records?: unknown } = {};
+    try { body = JSON.parse(new TextDecoder().decode(raw)); } catch { throw new Error('Send JSON: {"input": {}, "records": {"issued": [...], "logins": [...]}}.'); }
+    const records = checkHashedRecords(body.records);
+    // Stored: hashes and counts only. The records (already hashed) are used for this one run and dropped.
+    const stored = { issuedSha256: await sha256HexOf(canonicalJson(records.issued)), loginsSha256: await sha256HexOf(canonicalJson(records.logins)), issued: records.issued.length, logins: records.logins.length, options: records.options };
+    const agent = namedAgent(env, network, 'saml', undefined, records);
+    const opened = await agent.openJob(stored);
+    const done = await agent.work(opened.job.jobId);
+    return { code: 201, body: { job: done, pay: (await agent.job(opened.job.jobId))?.pay ?? opened.pay } };
+  }
   const body = (await req.json().catch(() => ({}))) as { input?: unknown };
+  if (name === 'legacy') await checkLegacyInput(body.input);
   if (name === 'draft') { draftInput(body.input); if (!modelPorts(env).drafter) return { code: 503, body: { error: 'The listing drafter has no model configured on this service; nothing was opened or charged.' } }; }
   if (name === 'envelope') { envelopeInput(body.input); if (!modelPorts(env).envelopeDrafter) return { code: 503, body: { error: 'The envelope drafter has no model configured on this service; nothing was opened or charged.' } }; }
   if (name === 'review') await reviewInput(body.input);
@@ -488,7 +535,7 @@ export function serviceCard(env: Env, origin: string, network: Net | null) {
   const paid = network ? agentFor(env, network).card() : undefined;
   const card = buildAgentCard({
     url: network ? `${origin}/${network}` : origin, version: SERVICE_VERSION, ...(paid ? { paid } : { manifest: { name: 'cappz-check', version: SERVICE_VERSION, network: 'xrpl', operations: [] } }),
-    name: network ? undefined : 'CAPPZ check service', description: network ? undefined : 'Counterparty checks, payee confirmations, stage evaluations, listing drafts, subcontract scouting and Constraint Guard help — envelope drafts, shadow-report reviews, incident triage (paid, per network); deal-bound signing approvals and reputation attestations (free). Reports, verdicts, approvals and attestations are signed with Ed25519.',
+    name: network ? undefined : 'CAPPZ check service', description: network ? undefined : 'Counterparty checks, payee confirmations, stage evaluations, listing drafts, subcontract scouting, Constraint Guard help — envelope drafts, shadow-report reviews, incident triage — SAML login reconciliation and legacy retirement reviews (paid, per network); deal-bound signing approvals and reputation attestations (free). Reports, verdicts, approvals and attestations are signed with Ed25519.',
     provider: { organization: 'CAPPZ', url: 'https://cappz.ai' }, documentationUrl: 'https://github.com/CAPPZ-ai/cappz-sdk/tree/main/packages/cappz-check-worker',
     extraSkills: [...(network ? [] : NETS.map((n) => ({ id: `counterparty-check-${n}`, name: `CAPPZ counterparty check (${n})`, description: `Paid per check: ${origin}/${n}/.well-known/agent-card.json describes it. Skill: ${AGENT_SKILLS.check.skill}`, tags: ['paid', `xrpl-${n}`] }))),
       ...nets.flatMap((n) => AGENT_NAMES.map((a) => ({ id: `${a}-${n}`, name: `${AGENT_TEXT[a].name} (${n})`, description: `Paid, ${agentPrice(env, a)} XRP per job: ${origin}/${n}/${a}/agent. ${AGENT_TEXT[a].howToUse} Skill: ${AGENT_SKILLS[a].skill}`, tags: ['paid', a, `xrpl-${n}`], inputModes: ['application/json'], outputModes: ['application/json'] }))),
@@ -562,17 +609,17 @@ export default {
         return json(405, { error: 'Method not allowed.' });
       }
       // v15-32-00 named agents: /<net>/<agent>[/agent|/health|/jobs|/jobs/<id>[/payments|/retry|/stages/<n>/result]]
-      const na = /^\/(mainnet|testnet)\/(evaluate|draft|scout|envelope|review|triage)(\/agent|\/health|\/jobs|\/jobs\/(job-[0-9a-f]{16})(\/payments|\/retry|\/stages\/(\d+)\/result)?)?$/.exec(url.pathname);
+      const na = /^\/(mainnet|testnet)\/(evaluate|draft|scout|envelope|review|triage|saml|legacy)(\/agent|\/health|\/jobs|\/jobs\/(job-[0-9a-f]{16})(\/payments|\/retry|\/stages\/(\d+)\/result)?)?$/.exec(url.pathname);
       if (na) {
         const network = na[1] as Net; const name = na[2] as AgentName; const sub = na[3]; const id = na[4]; const tail = na[5]; const stageN = na[6];
         const agent = namedAgent(env, network, name);
-        if (req.method === 'GET' && (!sub || sub === '/agent')) return json(200, { ...agent.card(), publicKey, model: name === 'evaluate' ? (modelPorts(env).judge?.model ?? null) : name === 'review' || name === 'triage' ? null : modelPorts(env).model, howToUse: AGENT_TEXT[name].howToUse, ...AGENT_SKILLS[name] });
+        if (req.method === 'GET' && (!sub || sub === '/agent')) return json(200, { ...agent.card(), publicKey, model: name === 'evaluate' ? (modelPorts(env).judge?.model ?? null) : name === 'review' || name === 'triage' || name === 'saml' || name === 'legacy' ? null : modelPorts(env).model, howToUse: AGENT_TEXT[name].howToUse, ...AGENT_SKILLS[name] });
         if (req.method === 'GET' && sub === '/health') return json(200, { ok: name === 'draft' ? !!modelPorts(env).drafter : name === 'envelope' ? !!modelPorts(env).envelopeDrafter : true, network, agent: name, payTo: agent.offer.payTo, price: agent.offer.price });
         if (req.method === 'POST' && sub === '/jobs') { const r = await openNamedJob(env, network, name, req); return json(r.code, r.body); }
         if (id) {
           if (req.method === 'GET' && !tail) { const j = await agent.job(id); return j ? json(200, j) : json(404, { error: 'Unknown job.' }); }
           if (req.method === 'POST' && tail === '/payments') { const b = (await req.json().catch(() => ({}))) as { txHash?: string }; return json(200, await agent.claimPayment(id, String(b.txHash ?? ''))); }
-          if (req.method === 'POST' && tail === '/retry') { const j = await agent.retry(id); if (j && name !== 'evaluate') ctx.waitUntil(agent.work(id)); return json(200, j); }
+          if (req.method === 'POST' && tail === '/retry') { const j = await agent.retry(id); if (j && name !== 'evaluate' && name !== 'saml') ctx.waitUntil(agent.work(id)); return json(200, j); }
           if (req.method === 'GET' && stageN !== undefined) {
             const r = await agent.result(id, Number(stageN));
             if (r.state === 'released') return new Response(r.bytes as unknown as BodyInit, { status: 200, headers: { 'content-type': 'application/json; charset=utf-8', 'x-result-sha256': r.hash, ...CORS } });

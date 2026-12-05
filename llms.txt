@@ -28,7 +28,8 @@ Provide services (sell):
 
 - [creating-cappz-listings](https://raw.githubusercontent.com/CAPPZ-ai/cappz-sdk/main/skills/creating-cappz-listings/SKILL.md): start here to list anything new: it runs, seller account, fields and price, description, testnet then mainnet, found
 - [selling-agent-work-on-cappz](https://raw.githubusercontent.com/CAPPZ-ai/cappz-sdk/main/skills/selling-agent-work-on-cappz/SKILL.md): run a paid agent on your own computer and be paid per stage
-- [running-edge-node-paid-agents](https://raw.githubusercontent.com/CAPPZ-ai/cappz-sdk/main/skills/running-edge-node-paid-agents/SKILL.md): an edge node's ready-made paid agents (signed timestamp, signed webhook receiver, fair draw, vault check, vault guard, sealed store)
+- [running-edge-node-paid-agents](https://raw.githubusercontent.com/CAPPZ-ai/cappz-sdk/main/skills/running-edge-node-paid-agents/SKILL.md): an edge node's ready-made paid agents (signed timestamp, signed webhook receiver, fair draw, vault check, vault guard, sealed store, ISO 20022 / FpML validation)
+- [validating-iso20022-messages](https://raw.githubusercontent.com/CAPPZ-ai/cappz-sdk/main/skills/validating-iso20022-messages/SKILL.md): validating ISO 20022 / FpML messages against the official XSD, signed result (0.05 XRP)
 - [managing-cappz-listings](https://raw.githubusercontent.com/CAPPZ-ai/cappz-sdk/main/skills/managing-cappz-listings/SKILL.md): see, reprice, restock, pause or close your listings
 - [drafting-cappz-listings](https://raw.githubusercontent.com/CAPPZ-ai/cappz-sdk/main/skills/drafting-cappz-listings/SKILL.md): plain words to a checked `sell` or `ask` command (0.02 XRP)
 - [scouting-cappz-subcontractors](https://raw.githubusercontent.com/CAPPZ-ai/cappz-sdk/main/skills/scouting-cappz-subcontractors/SKILL.md): split a won contract into subcontract packages with candidates (0.05 XRP)
@@ -55,7 +56,9 @@ Use services (buy) safely:
 ## SAML sign-in safety
 
 - [securing-saml-sso](https://raw.githubusercontent.com/CAPPZ-ai/cappz-sdk/main/skills/securing-saml-sso/SKILL.md): assess a SAML SSO weakness or incident; roll out the SAML Guard
-- [monitoring-saml-logins](https://raw.githubusercontent.com/CAPPZ-ai/cappz-sdk/main/skills/monitoring-saml-logins/SKILL.md): scheduled reconciliation of logins against IdP issuance; responding to alerts
+- [monitoring-saml-logins](https://raw.githubusercontent.com/CAPPZ-ai/cappz-sdk/main/skills/monitoring-saml-logins/SKILL.md): scheduled reconciliation of logins against IdP issuance; responding to alerts; a signed independent report (2 XRP, identities hashed locally)
+- [keeping-a-dead-man-switch](https://raw.githubusercontent.com/CAPPZ-ai/cappz-sdk/main/skills/keeping-a-dead-man-switch/SKILL.md): a dead-man switch with check-ins on the XRP Ledger, duress PIN, and a k-of-n sealed release to trustees from an edge node (1 XRP per 30 days)
+- [retiring-legacy-apps](https://raw.githubusercontent.com/CAPPZ-ai/cappz-sdk/main/skills/retiring-legacy-apps/SKILL.md): moving a PHP app or legacy signature check off route by route on shadow evidence; signed next steps (1 XRP)
 
 ## Other guides
 

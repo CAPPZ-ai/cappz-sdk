@@ -23,6 +23,7 @@ import { milestoneAmounts, defaultMilestones, subcontractGate } from '../../src/
 import { searchMarket } from '../../src/lib/marketplace/search';
 import { matchDemand } from '../../src/lib/marketplace/matching';
 import { channelCapDrops, channelIdOf, payChannelNode, prepareChannelClaim, prepareChannelClose, prepareChannelCreate, prepareChannelFeePayments, signChannelClaim, unitPriceDrops, verifyChannelClaim } from '../../src/lib/marketplace/settlement';
+import { tokenEscrowFormation } from '../../src/lib/marketplace/tokenEscrow';
 import { contractRail, newEscrowSecret, prepareEscrowFinish, prepareStageEscrows, prepareStagePayments, stagePaymentLegs } from '../../src/lib/marketplace/settlement';
 import { assetLabel, assetsOn, currencyOf as assetCodeOf, formatMoney, fromMinor, PAYMENT_ASSETS, tokenSpecFor } from '../../src/lib/marketplace/paymentAssets';
 import { fundingNeed, fundingSummary, prepareTrustSet } from '../../src/lib/marketplace/walletFunding';
@@ -154,7 +155,7 @@ function dealCard(c: ContractView, me: string | null) {
     id: c.contractId, title: c.title, role, total: `${c.total.amount} ${c.total.currency}`, state: c.state,
     waitingOnYou: (c.nextAction.by === 'buyer' && role === 'buyer') || (c.nextAction.by === 'seller' && role === 'seller'),
     nextAction: c.nextAction,
-    settlement: contractRail(c) === 'ledger-channel' ? 'XRP payment channel on the ledger (metered)' : c.total.currency === 'XRP' ? 'XRP escrow on the ledger' : contractRail(c) === 'ledger-staged' ? `${assetLabel(c.total.currency)} paid on the ledger per stage` : 'USD',
+    settlement: contractRail(c) === 'ledger-channel' ? 'XRP payment channel on the ledger (metered)' : c.total.currency === 'XRP' ? 'XRP escrow on the ledger' : contractRail(c) === 'ledger-escrow' ? `${assetLabel(c.total.currency)} escrow on the ledger (issuer allows trust-line locking)` : contractRail(c) === 'ledger-staged' ? `${assetLabel(c.total.currency)} paid on the ledger per stage` : 'USD',
     ...(c.channel ? { channel: c.channel } : {}),
     escrow: c.escrow,
     stages: c.milestones.map((m, i) => ({ index: i, label: m.label, amount: amounts[i], dueBy: m.dueBy, evidence: m.evidence, state: c.milestoneStates[i]?.state, onLedger: c.ledgerEscrows.some((e) => e.milestone === i) })),
@@ -689,7 +690,8 @@ export const COMMANDS: Command[] = [
     ],
     async run(a, o) {
       const mk = await loadMarket(o, true);
-      const r = await M.buildAward(mk.state, mk.actor(), str(a, 'request'), str(a, 'bid'), a.quantity === undefined ? undefined : num(a, 'quantity'), a.evaluator ? str(a, 'evaluator') : undefined);
+      const offerCurrency = mk.state.requests.find((x) => x.requestId === str(a, 'request'))?.offers.find((x) => x.offerId === str(a, 'bid'))?.pricePerUnit.currency;
+      const r = await M.buildAward(mk.state, { ...mk.actor(), ...(mk.mode === 'live' ? await tokenEscrowFormation(mk.network, offerCurrency) : {}) }, str(a, 'request'), str(a, 'bid'), a.quantity === undefined ? undefined : num(a, 'quantity'), a.evaluator ? str(a, 'evaluator') : undefined);
       return commitAndReport(mk, r.txs, { contractId: r.contractId, next: `cappz-market fund ${r.contractId}` });
     },
   },
@@ -703,7 +705,8 @@ export const COMMANDS: Command[] = [
     ],
     async run(a, o) {
       const mk = await loadMarket(o, true);
-      const r = await M.buildOrder(mk.state, mk.actor(), str(a, 'listing'), num(a, 'quantity', 1), undefined, a.evaluator ? str(a, 'evaluator') : undefined);
+      const listingCurrency = mk.state.listings.find((x) => x.listingId === str(a, 'listing'))?.pricePerUnit.currency;
+      const r = await M.buildOrder(mk.state, { ...mk.actor(), ...(mk.mode === 'live' ? await tokenEscrowFormation(mk.network, listingCurrency) : {}) }, str(a, 'listing'), num(a, 'quantity', 1), undefined, a.evaluator ? str(a, 'evaluator') : undefined);
       return commitAndReport(mk, r.txs, { contractId: r.contractId, next: `cappz-market fund ${r.contractId}` });
     },
   },
@@ -775,8 +778,9 @@ export const COMMANDS: Command[] = [
       if (buyer !== w.classicAddress) throw new ToolError(`Your profile’s XRPL account is ${buyer ?? 'missing'}, but this wallet is ${w.classicAddress}.`, 'Run cappz-market profile --name "…" to put this wallet on your profile.');
       const secret = newEscrowSecret();
       const legs = await prepareStageEscrows(c, stage.index, buyer, seller, secret, mk.now());
-      const need = xrpNeededForStage(stage.amount, legs.length);
-      if (st.spendableXrp < need) throw new ToolError(`This stage needs about ${need} XRP spendable (${stage.amount} XRP + ${legs.length} × ${st.reserveOwnerXrp} XRP reserve while the escrows are open + network fees); you have ${st.spendableXrp}.`, fundingSummary(fundingNeed({ network: net, currency: 'XRP', amount: Math.max(0, Math.round((need - st.spendableXrp) * 1e6) / 1e6), accountExists: st.activated })));
+      const tokenStage = c.total.currency !== 'XRP';
+      const need = xrpNeededForStage(tokenStage ? 0 : stage.amount, legs.length);
+      if (st.spendableXrp < need) throw new ToolError(`This stage needs about ${need} XRP spendable (${tokenStage ? `${formatMoney(stage.amount, c.total.currency)} from your trust line, plus` : `${stage.amount} XRP +`} ${legs.length} × ${st.reserveOwnerXrp} XRP reserve while the escrows are open + network fees); you have ${st.spendableXrp}.`, fundingSummary(fundingNeed({ network: net, currency: 'XRP', amount: Math.max(0, Math.round((need - st.spendableXrp) * 1e6) / 1e6), accountExists: st.activated })));
       await rememberSecret(c.contractId, stage.index, secret);
       const box = await boxKey();
       const sealedSecret = (await sealTo(box.publicKey, { contractId: c.contractId, milestone: stage.index, secret })) as unknown as Record<string, unknown>;
@@ -787,7 +791,7 @@ export const COMMANDS: Command[] = [
         const checks = legs.map((p, i) => ({ milestone: p.milestone, condition: p.condition, sealedSecret, lt: lts[i] }));
         // The approval service verified the grantor's signature; the log records who co-signed.
         const txs = await M.buildFundOnLedger(mk.state, mk.actor(coSignature ? coSignerOf(mk, c, coSignature) : undefined), c.contractId, mk.policy, checks);
-        return commitAndReport(mk, txs, { stage: c.milestones[stage.index].label, escrowed: `${stage.amount} XRP`, ledgerTxs: lts.map((x) => x.hash), approvedIntents: approvals, returnsToYouAfter: '30 days if not released', next: 'The seller delivers evidence; then: cappz-market release ' + c.contractId });
+        return commitAndReport(mk, txs, { stage: c.milestones[stage.index].label, escrowed: formatMoney(stage.amount, c.total.currency), ledgerTxs: lts.map((x) => x.hash), approvedIntents: approvals, returnsToYouAfter: '30 days if not released', next: 'The seller delivers evidence; then: cappz-market release ' + c.contractId });
       } catch (e) {
         throw new ToolError(`${(e as Error).message}${signed.length ? ` Escrows already on the ledger: ${signed.join(', ')}.` : ''}`, signed.length ? `Record them with: cappz-market call marketplace.escrow.fund --input '{"contractId":"${c.contractId}","escrows":[…]}' (secret kept in ${homeDir()}).` : undefined);
       }
@@ -1337,6 +1341,389 @@ export const COMMANDS: Command[] = [
       if (!file) return { triaged: false, ...r };
       const t = (JSON.parse(await readFile(file, 'utf8')) as { advice: { severity: string; summary: string; hypotheses: unknown[]; actions: Array<{ phase: string; action: string }>; note: string } }).advice;
       return { severity: t.severity, summary: t.summary, hypotheses: t.hypotheses, actions: t.actions, note: t.note, paid: r.paid, hashMatched: r.results?.[0]?.verified ?? false, report: file, next: t.actions[0] ? `${t.actions[0].phase}: ${t.actions[0].action}` : 'Nothing to act on.' };
+    },
+  },
+  {
+    name: 'saml-reconcile',
+    summary: 'Did anyone log in to your SaaS with a SAML assertion your identity provider never issued? Reads your IdP sign-in export and the SaaS SSO login export, hashes every user, assertion, session and IP on this computer, and gets a signed report from CAPPZ: orphan (never issued), reused (replayed) and coverage gaps, with severity and ordered actions; the findings are shown with real names here only. Costs 2 XRP from your wallet. The free local tool (edge node tools/saml-reconcile.ts) gives the same matching without the signed report.',
+    money: true,
+    params: [
+      { name: 'issued', type: 'string', description: 'IdP export as kind:file — okta:system-log.json, entra:signins.json, or csv:/json: with --issued-map.', required: true },
+      { name: 'issuedMap', type: 'string', description: 'Field map JSON for a csv/json IdP export: {"at","subject","app","assertionId"?,"where"?}.' },
+      { name: 'logins', type: 'string', description: 'SaaS login export as csv:file or json:file.', required: true },
+      { name: 'loginsMap', type: 'string', description: 'Field map JSON for the SaaS export: {"at","subject","app" or {"constant"},"where"?,"assertionId"?,"sessionId"?,"ip"?}.', required: true },
+      { name: 'apps', type: 'string', description: 'JSON file mapping both sides\' application names to one id.' },
+      { name: 'aliases', type: 'string', description: 'JSON file mapping SaaS user ids to IdP subjects (applied before hashing).' },
+      { name: 'windowMin', type: 'number', description: 'Minutes before a login its assertion may have been issued (default 5).' },
+      { name: 'split', type: 'number', description: 'Most batches you agree to pay for when the period is over one run\'s limit (12,000 records per side); each batch is its own job at the listed price. Default 1: a larger period is refused with the count and cost, nothing charged.' },
+    ],
+    async run(a, o) {
+      const svc = (await getDiscovery()).services?.samlReconcile;
+      if (!svc) throw new ToolError(`${marketUrl()} does not offer SAML login reconciliation.`);
+      const net = marketNetwork(o);
+      if (!svc.networks.includes(net)) throw new ToolError(`SAML reconciliation runs on ${svc.networks.join(' and ')}, not ${net}.`);
+      const S = await import('../../src/lib/identity/samlReconcile');
+      const A = await import('../../src/lib/identity/samlAdvisor');
+      const jsonFile = async <T,>(k: string): Promise<T | undefined> => (a[k] ? JSON.parse(await readFile(str(a, k), 'utf8')) as T : undefined);
+      const rowsOf = async (spec: string) => {
+        const i = spec.indexOf(':'); if (i < 1) throw new ToolError(`Give the export as kind:file (okta:, entra:, csv: or json:), not ${spec}.`);
+        const kind = spec.slice(0, i); const text = await readFile(spec.slice(i + 1), 'utf8');
+        if (kind === 'csv') return { kind, rows: S.parseCsv(text) as unknown[] };
+        const t = text.trim(); const parsed = t.startsWith('[') || t.startsWith('{') ? JSON.parse(t) : t.split('\n').filter(Boolean).map((l) => JSON.parse(l));
+        return { kind, rows: (Array.isArray(parsed) ? parsed : (parsed.value ?? parsed.data ?? [parsed])) as unknown[] };
+      };
+      const iss = await rowsOf(str(a, 'issued'));
+      const issuedMap = await jsonFile<import('../../src/lib/identity/samlReconcile').FieldMapping>('issuedMap');
+      const issued = iss.kind === 'okta' ? S.issuedFromOktaSystemLog(iss.rows) : iss.kind === 'entra' ? S.issuedFromEntraSignIns(iss.rows) : issuedMap ? S.issuedFromRecords(iss.rows, issuedMap) : (() => { throw new ToolError('A csv/json IdP export needs --issued-map.'); })();
+      const loginsMap = await jsonFile<import('../../src/lib/identity/samlReconcile').FieldMapping>('loginsMap');
+      const logins = S.loginsFromRecords((await rowsOf(str(a, 'logins'))).rows, loginsMap!);
+      if (!issued.length) throw new ToolError('No issuance read from the IdP export: check its kind and filter. Nothing was sent or charged.');
+      if (!logins.length) throw new ToolError('No login read from the SaaS export: check --logins-map (at, subject, app, where). Nothing was sent or charged.');
+      const salt = Buffer.from(crypto.getRandomValues(new Uint8Array(24))).toString('hex');
+      const hashed = await A.hashSamlRecords(issued, logins, { salt, aliases: await jsonFile<Record<string, string>>('aliases') });
+      const dir = join(homeDir(), 'saml'); await mkdir(dir, { recursive: true });
+      const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+      const keyFile = join(dir, `${stamp}-reveal-key.json`);
+      await writeFile(keyFile, JSON.stringify(hashed.key), { mode: 0o600 });
+      const apps = await jsonFile<Record<string, string>>('apps');
+      const options = { ...(apps ? { apps } : {}), ...(a.windowMin !== undefined ? { windowBeforeMs: num(a, 'windowMin') * 60_000 } : {}) };
+      const batches = A.splitSamlBatches(hashed.issued, hashed.logins, options);
+      const allowed = a.split !== undefined ? Math.max(1, Math.floor(num(a, 'split'))) : 1;
+      if (batches.length > allowed) throw new ToolError(`This period needs ${batches.length} runs of at most ${A.MAX_SAML_RECORDS} records per side (${issued.length} issuances, ${logins.length} logins): ${batches.length} × ${svc.priceXrp} XRP = ${+(batches.length * svc.priceXrp).toFixed(6)} XRP. Add --split ${batches.length} to agree, or shorten the period. Nothing was sent or charged. The free local tool (edge node tools/saml-reconcile.ts) has no size limit.`);
+      const base = `${svc.url}/${net}/${svc.path}`;
+      const runs: Array<import('../../src/lib/identity/samlAdvisor').SignedSamlReport> = []; const files: string[] = []; let allSigned = true; let allMatched = true; const paid: string[] = [];
+      for (const b of batches) {
+        const body = JSON.stringify({ input: {}, records: { issued: b.issued, logins: b.logins, options: b.options } });
+        if (body.length > A.MAX_SAML_BODY) throw new ToolError(`Batch ${b.index + 1} is ${body.length} bytes, over the ${A.MAX_SAML_BODY}-byte limit (very long application names or sources?). ${runs.length} earlier batch(es) were paid; their reports are in ${dir}.`);
+        const res = await fetch(`${base}/jobs`, { method: 'POST', headers: { 'content-type': 'application/json' }, body });
+        const opened = await res.json().catch(() => ({})) as { job?: { jobId: string }; error?: string };
+        if (!res.ok || !opened.job) throw new ToolError(`The reconciliation service refused batch ${b.index + 1} of ${batches.length}: ${opened.error ?? res.status}. Nothing was charged for it${runs.length ? `; ${runs.length} earlier batch(es) were paid and their reports are in ${dir}` : ''}.`);
+        const r = await commandOf('hire')!.run({ url: base, job: opened.job.jobId, max: svc.priceXrp, out: dir, timeout: 5 }, o) as { results?: Array<{ file: string; verified: boolean }>; paid?: string };
+        const file = r.results?.[0]?.file;
+        if (!file) return { reconciled: false, batch: b.index + 1, batches: batches.length, revealKey: keyFile, earlierReports: files, ...r };
+        const signed = JSON.parse(await readFile(file, 'utf8')) as import('../../src/lib/identity/samlAdvisor').SignedSamlReport;
+        allSigned &&= A.verifySamlReport(signed, svc.publicKey); allMatched &&= r.results?.[0]?.verified ?? false;
+        runs.push(signed); files.push(file); if (r.paid) paid.push(r.paid);
+      }
+      const merged = A.mergeSamlRuns(runs);
+      const shown = runs.map((r) => A.revealFindings(r, hashed.key));
+      const advice = runs.map((r) => r.advice);
+      const revealedFile = join(dir, `${stamp}-revealed.json`);
+      await writeFile(revealedFile, JSON.stringify({ reportHashes: merged.reportHashes, cuts: merged.cuts, batches: runs.map((r, i) => ({ reportHash: r.report.reportHash, advice: r.advice, ...shown[i] })) }, null, 2), { mode: 0o600 });
+      const firstAction = advice.flatMap((x) => x.actions)[0];
+      return {
+        verdict: merged.verdict, severity: merged.severity, summary: runs.length === 1 ? runs[0].advice.summary : `${runs.length} batches: ${merged.counts.orphan} orphan, ${merged.counts.reused} reused, ${merged.counts['unmapped-app'] + merged.counts['outside-coverage']} not reconcilable, ${merged.counts.matched} matched.`,
+        counts: merged.counts, batches: runs.length, ...(merged.cuts.length ? { cuts: merged.cuts, cutNote: 'Batches are cut at these times. Without assertion IDs, a login within the matching window after a cut could share one issuance with a login before it and be counted matched, not reused: look there if the period matters.' } : {}),
+        findings: shown.flatMap((x) => x.findings).slice(0, 50),
+        clusters: { byIp: shown.flatMap((x) => x.byIp), bySubject: shown.flatMap((x) => x.bySubject), byApp: advice.flatMap((x) => x.clusters.byApp) },
+        hypotheses: advice.flatMap((x) => x.hypotheses), actions: advice.flatMap((x) => x.actions), signedByCappz: allSigned, hashMatched: allMatched, paid,
+        signedReports: files, revealed: revealedFile, revealKey: keyFile,
+        next: !allSigned ? 'Do not rely on these reports: a signature does not match the published CAPPZ key.' : firstAction ? `${firstAction.phase}: ${firstAction.action}` : 'No forged-login signal in this period.',
+        note: 'Keep the reveal key private: it turns the hashes in the signed reports back into names. Share the signed reports (hashes only) with auditors; each verifies with the CAPPZ key.',
+      };
+    },
+  },
+  {
+    name: 'legacy-review',
+    summary: 'Moving off PHP or a legacy signature check: send the evidence your tools produced and get a signed next step — retire or cut over now (exact command), fix (differences grouped, with the compare rule for a harmless one), or keep shadowing with an ETA; for a php-port inventory (no source code), an ordered porting plan by wave. Costs 1 XRP from your wallet.',
+    money: true,
+    params: [
+      { name: 'verifier', type: 'string', description: 'A KeyZ Gate shadow report JSON (compare-verifiers, or GET /cappz/verify/shadow from the node).' },
+      { name: 'routes', type: 'string', description: 'Route shadow report(s): a JSON array, or one report (php-port.ts reports --out reports.json).' },
+      { name: 'inventory', type: 'string', description: 'The inventory.json written by php-port.ts inventory (routes, tables, cron — no code is sent).' },
+    ],
+    async run(a, o) {
+      const svc = (await getDiscovery()).services?.legacyReviewer;
+      if (!svc) throw new ToolError(`${marketUrl()} does not offer a legacy retirement reviewer.`);
+      const net = marketNetwork(o);
+      const given = (['verifier', 'routes', 'inventory'] as const).filter((k) => a[k]);
+      if (given.length !== 1) throw new ToolError('Give exactly one of --verifier, --routes or --inventory.');
+      const kind = given[0]; const data = JSON.parse(await readFile(str(a, kind), 'utf8')) as unknown;
+      const input = kind === 'verifier' ? { kind, report: data } : kind === 'routes' ? { kind, reports: Array.isArray(data) ? data : (data as { reports?: unknown[] }).reports ?? [data] } : { kind, inventory: data };
+      const L = await import('../../src/lib/legacyPort/retireAdvisor');
+      await L.checkLegacyInput(input).catch((e: Error) => { throw new ToolError(`${e.message} Nothing was sent or charged.`); });
+      const r = await commandOf('hire')!.run({ url: `${svc.url}/${net}/${svc.path}`, input: JSON.stringify(input), max: svc.priceXrp, out: join(homeDir(), 'legacy-reviews'), timeout: 3 }, o) as { results?: Array<{ file: string; verified: boolean }>; paid?: string };
+      const file = r.results?.[0]?.file;
+      if (!file) return { reviewed: false, ...r };
+      const signed = JSON.parse(await readFile(file, 'utf8')) as import('../../src/lib/legacyPort/retireAdvisor').SignedLegacyReview<{ summary: string; kind: string } & Record<string, unknown>>;
+      const signedByCappz = L.verifyLegacyReview(signed, svc.publicKey);
+      return { ...signed.review, signedByCappz, hashMatched: r.results?.[0]?.verified ?? false, paid: r.paid, report: file, next: signedByCappz ? signed.review.summary : 'Do not rely on this review: its signature does not match the published CAPPZ key.' };
+    },
+  },
+  {
+    name: 'watch',
+    summary: 'Tell you (or your agent) when something on the market waits on you: a deal step that is your turn, or a bid on your request. Runs on your own computer or node; prints new items, can POST them to your own webhook, and exits 1 when anything waits — for cron or a node timer. Free.',
+    params: [
+      { name: 'once', type: 'boolean', description: 'Look once and exit (the default unless --interval is given).' },
+      { name: 'interval', type: 'number', description: 'Keep watching, looking every this many minutes (at least 1); prints each new item as a line.' },
+      { name: 'webhook', type: 'string', description: 'Your own https URL: each new item is POSTed there as JSON (for example an edge-node webhook agent).' },
+      { name: 'all', type: 'boolean', description: 'Report every waiting item, not only the ones new since the last look.' },
+    ],
+    async run(a, o) {
+      const W = await import('../../src/lib/marketplace/watchItems');
+      const seenFile = join(homeDir(), `watch-seen-${marketNetwork(o)}.json`);
+      const look = async () => {
+        const mk = await loadMarket(o);
+        if (!mk.partyId) throw new ToolError('Sign in to watch your deals.', 'cappz-market login');
+        const items = W.waitingItems(mk.state, mk.partyId);
+        const seen = JSON.parse(await readFile(seenFile, 'utf8').catch(() => '[]')) as string[];
+        const { fresh, seen: next } = W.newSince(items, a.all ? [] : seen);
+        await writeFile(seenFile, JSON.stringify(next));
+        let delivered: number | undefined;
+        if (a.webhook && fresh.length) {
+          const url = str(a, 'webhook'); if (!/^https:\/\//.test(url) && !/^http:\/\/(127\.0\.0\.1|localhost)[:/]/.test(url)) throw new ToolError('--webhook must be https (or http://127.0.0.1 / localhost).');
+          delivered = 0;
+          for (const it of fresh) { const res = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ type: 'cappz.market.waiting', network: mk.network, party: mk.partyId, ...it, at: new Date().toISOString() }) }).catch(() => null); if (res?.ok) delivered++; }
+        }
+        return { waiting: items.length, fresh, ...(delivered !== undefined ? { delivered } : {}) };
+      };
+      // One look unless --interval is given (a tool call or cron line returns; a terminal or service loops).
+      if (a.once || a.interval === undefined) { const r = await look(); return { ...r, ...(r.waiting ? { exitCode: 1 } : {}), next: r.fresh[0]?.action ?? (r.waiting ? 'Nothing new; earlier items still wait (cappz-market deals).' : 'Nothing waits on you.') }; }
+      const every = Math.max(1, num(a, 'interval')) * 60_000;
+      for (;;) {
+        const r = await look().catch((e: Error) => ({ error: e.message, waiting: 0, fresh: [] as unknown[] }));
+        for (const it of r.fresh as Array<{ action: string; id: string }>) process.stdout.write(`${new Date().toISOString()} ${it.id}: ${it.action}\n`);
+        if ('error' in r) process.stderr.write(`${new Date().toISOString()} ${r.error}\n`);
+        await new Promise((res) => setTimeout(res, every));
+      }
+    },
+  },
+  {
+    name: 'deadman-trustee-key',
+    summary: 'Your encryption key, to give to someone who names you as a trustee of their dead-man switch. Only this computer can open what is sealed to it (post-quantum hybrid). Free.',
+    params: [],
+    async run() {
+      const { boxPublicKeyHex } = await import('../../src/lib/crypto/sealedBox');
+      const k = await boxKey();
+      return { encryptionKey: boxPublicKeyHex(k.publicKey).publicKey, keyFile: join(homeDir(), 'box-key.json'), note: 'Give the encryptionKey to the switch owner (it is public). Back up box-key.json: without it you cannot open your share after a release.' };
+    },
+  },
+  {
+    name: 'deadman-create',
+    summary: 'Set up a dead-man switch watched by an edge node on the XRP Ledger: if you stop checking in (a transaction from your own wallet tagged with your PIN), your trustees receive what you left — a file only k of them together can open, and optionally XRP escrowed to a beneficiary. The node never sees the file or the key. PINs come from CAPPZ_DEADMAN_PIN (and optional CAPPZ_DEADMAN_DURESS_PIN), never from arguments. Costs the node\'s price per 30 days, paid up front.',
+    money: true,
+    params: [
+      { name: 'node', type: 'string', description: 'The node\'s agents URL, e.g. https://silwa.duckdns.org/agents.', required: true },
+      { name: 'trustees', type: 'string', description: 'JSON file: [{"id":"sam","label":"Sam (brother)","encryptionKey":"<from their cappz-market deadman-trustee-key>","notify":["https://ntfy.sh/<their topic>"],"email":["sam@example.com"]}], 1–10. Keys must be quantum-safe (P-256 + ML-KEM-768). An heir with no wallet: {"id":"ana","code":true} instead of encryptionKey; their inheritance code is printed once.', required: true },
+      { name: 'heir', type: 'string', description: 'Inheritance: an XRPL account that takes control of yours on release (a SetRegularKey signed now on a reserved Ticket, sealed to the node, submitted only on release). Revoke with deadman-revoke-handover.' },
+      { name: 'email', type: 'string', description: 'Your email(s) for warnings, comma-separated; sealed so only the node opens them (needs a node with email set up). Alerts never carry a key or the file.' },
+      { name: 'threshold', type: 'number', description: 'How many trustees must combine shares to open the file (default: a majority).' },
+      { name: 'checkInDays', type: 'number', description: 'Days between check-ins (default 30).' },
+      { name: 'graceDays', type: 'number', description: 'Days after a missed deadline before the release (default 7).' },
+      { name: 'warnDays', type: 'number', description: 'Days before the deadline the warning goes out (default 5).' },
+      { name: 'periods', type: 'number', description: 'Periods of 30 days to pay now (1–12, default 3).' },
+      { name: 'notify', type: 'string', description: 'Your own https webhooks or ntfy topic URLs for warnings (comma-separated). Never told about duress.' },
+      { name: 'content', type: 'string', description: 'The file your trustees receive (encrypted here; up to the node\'s limit).' },
+      { name: 'message', type: 'string', description: 'A short note shown to trustees with the release (public once released).' },
+      { name: 'duress', type: 'string', description: 'With CAPPZ_DEADMAN_DURESS_PIN set: alert (default) or alert-and-release.' },
+      { name: 'escrowTo', type: 'string', description: 'Optional beneficiary r-address: XRP escrowed now, released to them only on trigger.' },
+      { name: 'escrowXrp', type: 'number', description: 'XRP to escrow for the beneficiary.' },
+      { name: 'escrowCancelDays', type: 'number', description: 'After this many days you can take the escrow back (default 365; renew it by making a new one).' },
+    ],
+    async run(a, o) {
+      const D = await import('../../src/lib/deadman/deadmanSwitch');
+      const pin = process.env.CAPPZ_DEADMAN_PIN ?? ''; const duressPin = process.env.CAPPZ_DEADMAN_DURESS_PIN || undefined;
+      if (pin.length < 4) throw new ToolError('Set CAPPZ_DEADMAN_PIN (4+ characters) in the environment: the PIN that makes your check-ins count. It is never stored or sent.', 'Keep it somewhere you will have it. Optional: CAPPZ_DEADMAN_DURESS_PIN, a second PIN that checks in normally but alerts your trustees.');
+      const base = str(a, 'node').replace(/\/+$/, '');
+      const net = marketNetwork(o);
+      const w = await requireWallet();
+      const rows = JSON.parse(await readFile(resolve(str(a, 'trustees')), 'utf8')) as Array<{ id: string; label?: string; encryptionKey?: string; notify?: string[]; email?: string[] | string; code?: boolean }>;
+      const switchId = D.newSwitchId();
+      const codes: Array<{ trustee: string; code: string }> = [];
+      const trustees = await Promise.all(rows.map(async (t) => {
+        let encryptionKey = t.encryptionKey ?? '';
+        if (t.code) { const code = D.newInheritanceCode(); codes.push({ trustee: t.id, code }); encryptionKey = (await D.heirKeyFromCode(code, switchId, t.id)).publicKey; }
+        return { id: t.id, ...(t.label ? { label: t.label } : {}), encryptionKey, ...(t.notify ? { notify: t.notify } : {}) };
+      }));
+      const trusteeEmails = Object.fromEntries(rows.map((t) => [t.id, typeof t.email === 'string' ? list(t.email) : t.email ?? []] as const).filter(([, e]) => e.length));
+      const emails = a.email || Object.keys(trusteeEmails).length ? { owner: a.email ? list(a.email) : [], trustees: trusteeEmails } : undefined;
+      if (a.heir && (!isValidClassicAddress(str(a, 'heir')) || str(a, 'heir') === w.classicAddress)) throw new ToolError('--heir must be another XRPL r-address.');
+      const rkRes = await fetch(`${base}/deadman/release-key/${switchId}`);
+      if (!rkRes.ok) throw new ToolError(`${base} does not offer a dead-man switch (${rkRes.status}).`);
+      const rk = await rkRes.json() as { network: string; node: { base: string; releaseKey: string }; pricePerPeriod: number };
+      if (rk.network !== net) throw new ToolError(`That node watches ${rk.network}; you are on ${net} (--network ${rk.network}).`);
+      const periods = a.periods !== undefined ? num(a, 'periods') : 3;
+      const total = Number((rk.pricePerPeriod * periods).toFixed(6));
+      if (net === 'mainnet' && !o.yes) throw new ToolError(`This pays ${total} XRP on mainnet${a.escrowXrp ? ` and escrows ${num(a, 'escrowXrp')} XRP` : ''}.`, 'Confirm with the person you act for, then repeat with --yes. Try it on testnet first.');
+      const content = a.content ? { name: str(a, 'content').replace(/^.*[\\/]/, ''), bytes: new Uint8Array(await readFile(resolve(str(a, 'content')))) } : undefined;
+      // The escrow comes first: its sequence goes into the policy.
+      const escrows: Array<{ sequence: number; destination: string; amountDrops: string; condition: string; preimage: Uint8Array }> = [];
+      if (a.escrowTo) {
+        if (!isValidClassicAddress(str(a, 'escrowTo'))) throw new ToolError('--escrow-to must be an XRPL r-address.');
+        const preimage = crypto.getRandomValues(new Uint8Array(32)); const cond = D.preimageCondition(preimage);
+        const drops = String(Math.round(num(a, 'escrowXrp') * 1e6));
+        const lt = await signAndSubmit(seedSigner(w.seed!), D.escrowCreateTransaction(w.classicAddress, str(a, 'escrowTo'), drops, cond.condition, Date.now() / 1000 + (a.escrowCancelDays !== undefined ? num(a, 'escrowCancelDays') : 365) * 86_400), net);
+        if (lt.result !== 'tesSUCCESS') throw new ToolError(`The escrow was not created: ${lt.result}. Nothing else was done.`);
+        escrows.push({ sequence: Number(lt.fields.Sequence), destination: str(a, 'escrowTo'), amountDrops: drops, condition: cond.condition, preimage });
+      }
+      // Inheritance: reserve a Ticket, then sign (not submit) SetRegularKey(heir) on it.
+      const handovers: Array<{ account: string; heir: string; ticketSequence: number; blobHex: string }> = [];
+      if (a.heir) {
+        const tk = await signAndSubmit(seedSigner(w.seed!), D.ticketCreateTransaction(w.classicAddress), net);
+        if (tk.result !== 'tesSUCCESS') throw new ToolError(`The Ticket was not created: ${tk.result}.${escrows.length ? ` The escrow (sequence ${escrows[0].sequence}) was created.` : ''}`);
+        const ticketSequence = Number(tk.fields.Sequence) + 1;
+        const { Wallet } = await import('xrpl');
+        const blobHex = Wallet.fromSeed(w.seed!).sign(D.handoverTransaction(w.classicAddress, str(a, 'heir'), ticketSequence) as never).tx_blob;
+        handovers.push({ account: w.classicAddress, heir: str(a, 'heir'), ticketSequence, blobHex });
+      }
+      const n = trustees.length;
+      const built = await D.buildSwitch({
+        handovers, emails,
+        switchId, network: net as never, owner: w.classicAddress, node: rk.node,
+        checkInDays: a.checkInDays !== undefined ? num(a, 'checkInDays') : 30, graceDays: a.graceDays !== undefined ? num(a, 'graceDays') : 7, warnDays: a.warnDays !== undefined ? num(a, 'warnDays') : 5,
+        threshold: a.threshold !== undefined ? num(a, 'threshold') : Math.floor(n / 2) + 1, trustees, ownerNotify: list(a.notify),
+        pin, duressPin, duress: (a.duress as 'alert' | 'alert-and-release' | undefined) ?? 'alert', content, message: a.message ? str(a, 'message') : undefined, escrows,
+      });
+      const problem = D.policyProblem(built.policy, { network: net as never, releaseKey: rk.node.releaseKey, periods });
+      if (problem) throw new ToolError(`${problem}${escrows.length ? ` The escrow (sequence ${escrows[0].sequence}) was created; cancel it after its CancelAfter, or use it in a corrected run.` : ''}`);
+      const dir = join(homeDir(), 'deadman'); await mkdir(dir, { recursive: true });
+      const local = { switchId, node: base, network: net, owner: w.classicAddress, policyHash: built.policyHash, checkInDays: built.policy.checkInDays, createdAt: built.policy.createdAt, escrows: escrows.map((e) => ({ sequence: e.sequence, destination: e.destination, amountDrops: e.amountDrops })), ...(handovers.length ? { heir: handovers[0].heir, handoverTicket: handovers[0].ticketSequence } : {}) };
+      await writeFile(join(dir, `${switchId}.json`), JSON.stringify(local, null, 2), { mode: 0o600 });
+      const hired = await commandOf('hire')!.run({ url: `${base}/deadman`, input: JSON.stringify({ policy: built.policy, periods }), max: total, out: dir, timeout: 1 }, o) as { job?: string; payments?: string[] };
+      if (!hired.payments?.length) return { switchId, paid: false, ...hired, next: `Payment did not go through. Retry: cappz-market hire ${base}/deadman --job ${hired.job} --max ${total}` };
+      if (built.ciphertext) {
+        const up = await fetch(`${base}/deadman/switches/${switchId}/content`, { method: 'POST', headers: { 'content-type': 'application/octet-stream' }, body: built.ciphertext as unknown as BodyInit });
+        if (!up.ok) throw new ToolError(`Paid, but the content upload failed (${up.status}: ${await up.text()}). Retry the upload before arming; the switch id is ${switchId}.`);
+      }
+      const arm = await signAndSubmit(seedSigner(w.seed!), D.memoTransaction(w.classicAddress, await D.memoFor('arm', switchId, { policyHash: built.policyHash })), net);
+      await writeFile(join(dir, `${switchId}.json`), JSON.stringify({ ...local, jobId: hired.job, armTx: arm.hash }, null, 2), { mode: 0o600 });
+      return {
+        switchId, armed: arm.result === 'tesSUCCESS', armTx: arm.hash, paid: `${total} XRP for ${periods} × 30 days`, status: `${base}/deadman/switches/${switchId}`,
+        checkInEvery: `${built.policy.checkInDays} days (grace ${built.policy.graceDays})`, trustees: `${built.policy.threshold} of ${n}`, duress: built.policy.duress, escrows: local.escrows,
+        ...(handovers.length ? { handover: `${w.classicAddress} → ${handovers[0].heir} on release (Ticket ${handovers[0].ticketSequence}); revoke: cappz-market deadman-revoke-handover --switch ${switchId}` } : {}),
+        ...(codes.length ? { inheritanceCodes: codes, codesNote: 'Shown once, stored nowhere. Give each heir their code with the switch id and their trustee name (e.g. in your will). Anyone holding a code can open that share after a release.' } : {}),
+        next: `Check in at least every ${built.policy.checkInDays} days: CAPPZ_DEADMAN_PIN=… cappz-market deadman-checkin --switch ${switchId}. Tell your trustees the switch id and the node; they run cappz-market deadman-claim if it releases.`,
+        note: 'The node can open neither your file nor any share: each share is sealed to one trustee. The node operator together with the threshold of trustees could open it early; the node going offline delays a release. Your PINs are not stored anywhere.',
+      };
+    },
+  },
+  {
+    name: 'deadman-checkin',
+    summary: 'Check in to your dead-man switch (or cancel it with --cancel): one transaction from your own wallet, tagged with the PIN in CAPPZ_DEADMAN_PIN. Arms the switch first if it was not armed. Costs only the ledger fee.',
+    money: true,
+    params: [
+      { name: 'switch', type: 'string', description: 'The switch id (dms-…).', required: true },
+      { name: 'cancel', type: 'boolean', description: 'Cancel the switch for good (nothing will be released).' },
+    ],
+    async run(a, o) {
+      const D = await import('../../src/lib/deadman/deadmanSwitch');
+      const id = str(a, 'switch'); const pin = process.env.CAPPZ_DEADMAN_PIN ?? '';
+      if (pin.length < 4) throw new ToolError('Set CAPPZ_DEADMAN_PIN in the environment.');
+      const local = JSON.parse(await readFile(join(homeDir(), 'deadman', `${id}.json`), 'utf8').catch(() => { throw new ToolError(`No switch ${id} on this computer (${join(homeDir(), 'deadman')}).`); })) as { node: string; network: XrplNetwork; owner: string; policyHash: string; checkInDays: number };
+      const w = await requireWallet();
+      if (w.classicAddress !== local.owner) throw new ToolError(`Switch ${id} belongs to ${local.owner}; this wallet is ${w.classicAddress}.`);
+      const st = await (await fetch(`${local.node}/deadman/switches/${id}`)).json().catch(() => ({})) as { state?: string };
+      let armed: string | undefined;
+      if (st.state === 'pending') armed = (await signAndSubmit(seedSigner(w.seed!), D.memoTransaction(w.classicAddress, await D.memoFor('arm', id, { policyHash: local.policyHash })), local.network)).hash;
+      const action = a.cancel ? 'off' : 'ck';
+      const lt = await signAndSubmit(seedSigner(w.seed!), D.memoTransaction(w.classicAddress, await D.memoFor(action, id, { pinKeyHex: await D.pinKey(pin, id) })), local.network);
+      return {
+        switchId: id, [a.cancel ? 'cancelTx' : 'checkInTx']: lt.hash, result: lt.result, ...(armed ? { armTx: armed } : {}), at: lt.closeTime,
+        next: a.cancel ? 'Cancelled once the node reads the ledger (within minutes); your trustees are told.' : `Next check-in due by ${new Date(Date.parse(lt.closeTime ?? new Date().toISOString()) + local.checkInDays * 86_400_000).toISOString().slice(0, 10)}. The node reads the ledger every few minutes: cappz-market deadman-status --switch ${id}.`,
+        note: 'If the PIN was wrong the check-in does not count, and the node tells your own webhooks.',
+      };
+    },
+  },
+  {
+    name: 'deadman-status',
+    summary: 'The public state of a dead-man switch: armed, warning, grace, triggered, cancelled or lapsed; the deadline, the last check-in on the ledger, paid until, and the node\'s signed records. Free.',
+    params: [
+      { name: 'switch', type: 'string', description: 'The switch id (dms-…).', required: true },
+      { name: 'node', type: 'string', description: 'The node\'s agents URL (not needed for a switch made on this computer).' },
+    ],
+    async run(a) {
+      const id = str(a, 'switch');
+      const local = await readFile(join(homeDir(), 'deadman', `${id}.json`), 'utf8').then((t) => JSON.parse(t) as { node: string }).catch(() => null);
+      const node = a.node ? str(a, 'node').replace(/\/+$/, '') : local?.node;
+      if (!node) throw new ToolError('Give --node (the switch was not made on this computer).');
+      const r = await fetch(`${node}/deadman/switches/${id}`);
+      if (!r.ok) throw new ToolError(`${node}: ${r.status} ${await r.text()}`);
+      const s = await r.json() as Record<string, unknown> & { records: unknown[]; coveredIfNoMoreCheckIns?: boolean; paidUntil?: string };
+      return { ...s, records: s.records.length, ...(s.coveredIfNoMoreCheckIns === false ? { warning: `Paid until ${s.paidUntil}: if you stopped checking in now, the switch would lapse before it releases. Renew: cappz-market deadman-renew --switch ${id}.` } : {}) };
+    },
+  },
+  {
+    name: 'deadman-renew',
+    summary: 'Pay more periods (30 days each) for a dead-man switch. Anyone may pay, e.g. a trustee. A switch unpaid for 30 days after its paid time stops for good.',
+    money: true,
+    params: [
+      { name: 'switch', type: 'string', description: 'The switch id (dms-…).', required: true },
+      { name: 'node', type: 'string', description: 'The node\'s agents URL (not needed for a switch made on this computer).' },
+      { name: 'periods', type: 'number', description: '1–12 (default 3).' },
+    ],
+    async run(a, o) {
+      const id = str(a, 'switch');
+      const local = await readFile(join(homeDir(), 'deadman', `${id}.json`), 'utf8').then((t) => JSON.parse(t) as { node: string }).catch(() => null);
+      const node = a.node ? str(a, 'node').replace(/\/+$/, '') : local?.node;
+      if (!node) throw new ToolError('Give --node.');
+      const rk = await (await fetch(`${node}/deadman/release-key/${id}`)).json() as { pricePerPeriod: number };
+      const periods = a.periods !== undefined ? num(a, 'periods') : 3;
+      return commandOf('hire')!.run({ url: `${node}/deadman`, input: JSON.stringify({ renews: id, periods }), max: Number((rk.pricePerPeriod * periods).toFixed(6)), out: join(homeDir(), 'deadman'), timeout: 1 }, o);
+    },
+  },
+  {
+    name: 'deadman-revoke-handover',
+    summary: 'Cancel the inheritance handover of a dead-man switch: uses its reserved Ticket for a no-op, so the signed handover can never apply. The switch itself stays armed. Costs the ledger fee.',
+    params: [{ name: 'switch', type: 'string', description: 'The switch id.', required: true }],
+    async run(a) {
+      const D = await import('../../src/lib/deadman/deadmanSwitch');
+      const id = str(a, 'switch');
+      const local = JSON.parse(await readFile(join(homeDir(), 'deadman', `${id}.json`), 'utf8')) as { network: string; handoverTicket?: number; heir?: string };
+      if (local.handoverTicket === undefined) throw new ToolError(`Switch ${id} has no handover on this computer.`);
+      const w = await requireWallet();
+      const lt = await signAndSubmit(seedSigner(w.seed!), D.burnTicketTransaction(w.classicAddress, local.handoverTicket), local.network as XrplNetwork);
+      if (lt.result !== 'tesSUCCESS') throw new ToolError(`Not revoked: ${lt.result}.`);
+      return { switchId: id, revoked: `Ticket ${local.handoverTicket} used; the handover to ${local.heir} can no longer apply.`, tx: lt.hash, note: 'The node notices within a day and stops expecting it. To name a new heir, create a new switch.' };
+    },
+  },
+  {
+    name: 'deadman-claim',
+    summary: 'For a trustee, after a dead-man switch has released: open your share with your key, pass it sealed to a co-trustee (--for), or combine enough shares (--shares) to open the file; --finish submits the released XRP escrows to their beneficiary. Free (escrow finish: the ledger fee).',
+    params: [
+      { name: 'node', type: 'string', description: 'The node\'s agents URL the owner gave you.', required: true },
+      { name: 'switch', type: 'string', description: 'The switch id (dms-…).', required: true },
+      { name: 'trustee', type: 'string', description: 'Your trustee id in the switch.', required: true },
+      { name: 'key', type: 'string', description: 'Your encryption key pair JSON (default: this computer\'s box-key.json).' },
+      { name: 'code', type: 'string', description: 'Your inheritance code, if you were given one instead of a key (or set CAPPZ_DEADMAN_HEIR_CODE).' },
+      { name: 'shares', type: 'string', description: 'Sealed share files co-trustees sent you (comma-separated).' },
+      { name: 'for', type: 'string', description: 'A co-trustee\'s encryption key: write your share sealed to them, to send them.' },
+      { name: 'out', type: 'string', description: 'Folder for the file (default ./cappz-deadman).' },
+      { name: 'finish', type: 'boolean', description: 'Submit EscrowFinish for each released escrow from your wallet (the XRP goes to the beneficiary).' },
+    ],
+    async run(a, o) {
+      const D = await import('../../src/lib/deadman/deadmanSwitch');
+      const node = str(a, 'node').replace(/\/+$/, ''); const id = str(a, 'switch');
+      const r = await fetch(`${node}/deadman/switches/${id}/release`);
+      if (r.status === 404) throw new ToolError(`Switch ${id} has not released.`, `cappz-market deadman-status --switch ${id} --node ${node}`);
+      const { release, record } = await r.json() as { release: import('../../src/lib/deadman/deadmanSwitch').DeadmanRelease; record: { payload?: Record<string, unknown> } };
+      const heirCode = a.code ? str(a, 'code') : process.env.CAPPZ_DEADMAN_HEIR_CODE;
+      const key = heirCode ? (await D.heirKeyFromCode(heirCode, id, str(a, 'trustee'))).privateKey
+        : a.key ? (JSON.parse(await readFile(resolve(str(a, 'key')), 'utf8')) as { privateKey: JsonWebKey }).privateKey : (await boxKey()).privateKey;
+      const mine = await D.openShare(release, str(a, 'trustee'), key);
+      const out = resolve(str(a, 'out', 'cappz-deadman')); await mkdir(out, { recursive: true });
+      if (a.for) {
+        const file = join(out, `share-${id}-${mine.trusteeId}.json`);
+        await writeFile(file, JSON.stringify(await D.sealShareFor(mine, str(a, 'for'))), { mode: 0o600 });
+        return { switchId: id, shareFile: file, next: 'Send this file to that co-trustee (only their key opens it). They run deadman-claim with --shares <file>.' };
+      }
+      const others = await Promise.all(list(a.shares).map(async (f) => D.openSharedShare(JSON.parse(await readFile(resolve(f), 'utf8')), key)));
+      const shares = [mine, ...others];
+      const escrows: Array<{ sequence: number; destination: string; tx?: string; result?: string }> = [];
+      if (a.finish) {
+        const w = await requireWallet(); const net = marketNetwork(o);
+        for (const e of release.escrows) {
+          const lt = await signAndSubmit(seedSigner(w.seed!), D.escrowFinishTransaction(w.classicAddress, e), net).catch((err: Error) => ({ hash: '', result: err.message }));
+          escrows.push({ sequence: e.sequence, destination: e.destination, tx: lt.hash, result: lt.result });
+        }
+      }
+      const have = new Set(shares.map((s) => s.x)).size;
+      if (!release.contentSha256) return { switchId: id, message: release.message, trigger: record.payload ?? null, escrows: escrows.length ? escrows : release.escrows, note: 'This switch had no file.' };
+      if (have < release.threshold) return { switchId: id, shares: `${have} of ${release.threshold}`, message: release.message, next: `Ask co-trustees to run: cappz-market deadman-claim --node ${node} --switch ${id} --trustee <their id> --for <your encryptionKey from deadman-trustee-key>, then rerun with --shares <their files>.`, escrows };
+      const ct = new Uint8Array(await (await fetch(`${node}/deadman/switches/${id}/content`)).arrayBuffer());
+      const file = await D.recoverContent(release, shares, ct);
+      const path = join(out, file.name.replace(/[\\/]/g, '_'));
+      await writeFile(path, file.bytes, { mode: 0o600 });
+      return { switchId: id, file: path, type: file.type, bytes: file.bytes.length, message: release.message, trigger: record.payload ?? null, escrows: escrows.length ? escrows : release.escrows.map((e) => ({ ...e, finish: 'rerun with --finish to submit it' })) };
     },
   },
   {

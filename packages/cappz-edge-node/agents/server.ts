@@ -19,6 +19,14 @@
  *                      computer attacks), since when, whether the master key is still live — with unsigned
  *                      rotation and quickSweep transactions to fix it. Read-only; pay on completion.
  *
+ *   /agents/deadman       dead-man switch (16.7.0, deadmanServer.ts): check-ins are the owner's own XRPL transactions
+ *                         tagged with a PIN; on trigger the node releases trustee-sealed key shares and escrow
+ *                         fulfillments. Needs CAPPZ_DEADMAN_SECRET.
+ *   /agents/xml-validate  ISO 20022 / FpML validation (16.7.0, xmlValidate.ts): one message checked against the official
+ *                      XSD (libxml2 in WASM; schemas fetched once into CAPPZ_XSD_DIR by tools/fetch-xsd.ts, never shipped),
+ *                      a signed pass/fail with errors by line. The message is validated when the job opens and never kept.
+ *                      Pay on completion. Off (503) when no schema set loads.
+ *
  *   /agents/timestamp  Signed timestamp: a SHA-256 in, a receipt signed with the
  *                      node key out (verifyEdgeTx checks it). Pay on completion.
  *   /agents/webhook    Signed webhook receiver: an endpoint for CAPPZ_WEBHOOK_DAYS
@@ -37,6 +45,10 @@
  *   GET <base>/log[?from=<seq>]           the public, hash-chained log of every commitment
  *   GET <base>/commitments/<jobId>        one signed commitment (no entries)
  *   GET <base>/draws/<jobId>              a public draw's result (when the buyer asked for public)
+ *
+ * 16.7.0 — GET /.well-known/agent-card.json: one signed A2A agent card for this instance (every agent with price,
+ * network and docs; the peer instance when CAPPZ_AGENT_PEER_BASE is set), signed by the node key
+ * (src/lib/marketplace/nodeAgentCard.ts; verifyAgentCard checks it). Caddy must route that path here.
  *
  * Docs (docs.ts; templates in ./docs): GET /agents/ (guide for people; JSON for
  * agents), /agents/llms.txt, /agents/<agent>/SKILL.md, /agents/openapi.json,
@@ -89,6 +101,10 @@ import { checkSignerSetup, guardCosign, outflowIntentHash, policyHash, reconcile
 import { keyExposure, quickSweepTransaction, disableMasterTransaction, type KeyExposureReport } from '../../../src/lib/treasury/keyExposure.ts';
 import { createSealedStore } from './sealedServer.ts';
 import { sealedInputProblem } from './sealed.ts';
+import { createXmlValidate } from './xmlValidate.ts';
+import { createDeadman, deadmanInputProblem } from './deadmanServer.ts';
+import { nodeAgentCard } from '../../../src/lib/marketplace/nodeAgentCard.ts';
+import sdkPackage from '../../../package.json' with { type: 'json' };
 import { authorizeGuardJob, checkInputProblem, keyExposureInputProblem, type KeyExposureInput, fullPolicy, guardInputProblem, guardWalletFor, setupFromAccountInfo, validatedFromAccountTx, windowSpent, GUARD_DERIVATION, type VaultCheckInput, type VaultGuardInput } from './vault.ts';
 
 const env = (k: string, d?: string) => Deno.env.get(k)?.trim() || d;
@@ -121,7 +137,20 @@ const SEALED_SETTINGS = {
   maxBoxGb: Math.min(SEALED_MAX_GB, Number(env('CAPPZ_SEALED_MAX_BOX_GB', String(SEALED_MAX_GB)))),
   maxObjectBytes: Number(env('CAPPZ_SEALED_MAX_OBJECT_MB', '256')) * 1024 ** 2, maxWriters: 20,
 };
+// 16.7.0 — ISO 20022 / FpML validation: schemas from CAPPZ_XSD_DIR (tools/fetch-xsd.ts); none loaded → the agent is off.
+const XML_VALIDATE_PRICE = Number(env('CAPPZ_XML_VALIDATE_PRICE_XRP', '0.05'));
 const VAULT_RECONCILE_MS = Number(env('CAPPZ_VAULT_RECONCILE_SECONDS', '600')) * 1000;
+// 16.7.0 — dead-man switch: release keys derived from CAPPZ_DEADMAN_SECRET (unset → not offered). Back it up.
+const DEADMAN_SECRET = env('CAPPZ_DEADMAN_SECRET');
+const DEADMAN_PRICE = Number(env('CAPPZ_DEADMAN_PRICE_XRP', '1'));
+const DEADMAN_POLL_MS = Number(env('CAPPZ_DEADMAN_POLL_SECONDS', '300')) * 1000;
+const DEADMAN_MAX_CONTENT = Number(env('CAPPZ_DEADMAN_MAX_CONTENT_KB', '4096')) * 1024;
+// Optional email alerts (the operator's own provider key on this node; alerts never carry a key or the file).
+// CAPPZ_DEADMAN_EMAIL_URL: a JSON email API taking {from, to, subject, text} with a bearer key (Resend's /emails shape).
+const DEADMAN_EMAIL_URL = env('CAPPZ_DEADMAN_EMAIL_URL');
+const DEADMAN_EMAIL_KEY = env('CAPPZ_DEADMAN_EMAIL_KEY');
+const DEADMAN_EMAIL_FROM = env('CAPPZ_DEADMAN_EMAIL_FROM');
+const DEADMAN_CLAIM_PAGE = env('CAPPZ_DEADMAN_CLAIM_PAGE', 'https://cappz.ai/dead-man-switch/trustee');
 const PRINCIPLE = "m/44'/144'/100'/principles/cope/v1#local-first";
 const DAY = 86_400_000;
 
@@ -671,6 +700,8 @@ setInterval(async () => {
   try { await keyExposureAgent.tick(); } catch (e) { console.warn('[agents] key-exposure tick:', (e as Error).message); }
   try { await watchLong(vaultGuard); } catch (e) { console.warn('[agents] vault-guard watch:', (e as Error).message); }
   if (sealed) try { await watchLong(sealed.agent); await sealed.purgeExpired(); } catch (e) { console.warn('[agents] sealed-store watch:', (e as Error).message); }
+  if (deadman) try { await watchLong(deadman.agent); await deadman.tick(); } catch (e) { console.warn('[agents] deadman watch:', (e as Error).message); }
+  if (xmlValidate.on) try { await xmlValidate.agent.tick(); } catch (e) { console.warn('[agents] xml-validate tick:', (e as Error).message); }
   // Active guard periods: reconcile each vault every 10 minutes (alerts on any outflow the guard did not approve).
   if (GUARD_SECRET) for (const j of (await vaultGuard.jobs().catch(() => [])).filter((j) => j.state === 'working')) {
     if (Date.now() - (lastReconcile.get(j.jobId) ?? 0) < VAULT_RECONCILE_MS) continue;
@@ -693,6 +724,26 @@ const sealed = await createSealedStore({
   jobDir: `${DATA}/sealed-store`, storeDir: env('CAPPZ_SEALED_STORE_DIR', `${DATA}/sealed-store`)!,
   pricePerGb: SEALED_PRICE, settings: SEALED_SETTINGS, fileJobStore, signed, evidenceFor, verifyHow: VERIFY_HOW, json, cors: CORS,
 }).catch((e) => { console.error(`[agents] sealed store off: its folder ${env('CAPPZ_SEALED_STORE_DIR', `${DATA}/sealed-store`)} is unavailable (${(e as Error).message}). Reconnect the drive and restart the agents.`); return null; });
+// ─── Agent 8: ISO 20022 / FpML validation (xmlValidate.ts; pay on completion, message never kept) ─
+const xmlValidate = await createXmlValidate({
+  network: NETWORK, payTo: PAY_TO, pow: POW, publicBase: PUBLIC_BASE, nodeKeyHex: key.publicKeyHex,
+  jobDir: `${DATA}/xml-validate`, price: XML_VALIDATE_PRICE, xsdDir: env('CAPPZ_XSD_DIR'),
+  fileJobStore, signed, evidenceFor, verifyHow: VERIFY_HOW, json,
+});
+// ─── Agent 9: dead-man switch (deadmanServer.ts; pay per 30 days; check-ins are the owner's own XRPL transactions) ─
+const deadman = DEADMAN_SECRET ? await createDeadman({
+  network: NETWORK, payTo: PAY_TO, pow: POW, publicBase: PUBLIC_BASE, nodeKeyHex: key.publicKeyHex, dataDir: `${DATA}/deadman`,
+  secret: DEADMAN_SECRET, pricePerPeriod: DEADMAN_PRICE, maxContentBytes: DEADMAN_MAX_CONTENT, pollMs: DEADMAN_POLL_MS,
+  ledger: (method, params) => xrplRpc(NETWORK, method, params) as never, fileJobStore, signed, evidenceFor, verifyHow: VERIFY_HOW, json, cors: CORS,
+  claimPage: DEADMAN_CLAIM_PAGE,
+  ...(DEADMAN_EMAIL_URL && DEADMAN_EMAIL_KEY && DEADMAN_EMAIL_FROM ? { email: { send: async (to: string[], subject: string, text: string) => {
+    const r = await fetch(DEADMAN_EMAIL_URL, { method: 'POST', headers: { authorization: `Bearer ${DEADMAN_EMAIL_KEY}`, 'content-type': 'application/json' }, body: JSON.stringify({ from: DEADMAN_EMAIL_FROM, to, subject, text }), signal: AbortSignal.timeout(15_000) });
+    if (!r.ok) throw new Error(`email provider ${r.status}`);
+  } } } : {}),
+}) : null;
+if (!deadman) console.warn('[agents] dead-man switch off: set CAPPZ_DEADMAN_SECRET (32+ random characters, backed up) to offer it');
+if (xmlValidate.on) console.log(`[agents] xml-validate: ${xmlValidate.loaded.length} schema set(s) loaded, manifest ${xmlValidate.schemas.manifestSha256.slice(0, 16)}…`);
+else console.warn(`[agents] xml-validate off: ${xmlValidate.why}`);
 const AGENTS: Record<string, { agent: PaidAgent; howToUse: string; validate: (input: unknown) => string | null; check?: (input: unknown) => Promise<string | null> }> = {
   ...(sealed ? { 'sealed-store': {
     agent: sealed.agent,
@@ -734,6 +785,18 @@ const AGENTS: Record<string, { agent: PaidAgent; howToUse: string; validate: (in
     howToUse: `1. GET ${PUBLIC_BASE}/vault-guard/guard/<vault r-address> → your guard address and setup. 2. Set up the signer list with it and disable the master key (guardSetupTransactions in @cappz/sdk/marketplace). 3. cappz-market hire ${PUBLIC_BASE}/vault-guard --input '{"account":"r…","policy":{"destinations":[{"address":"r…","label":"…"}],"limits":[{"asset":"XRP","perTx":"20000000","perWindow":"50000000"}]},"recovery":["r…","r…"],"alertUrl":"https://… (optional)"}' --max ${VAULT_GUARD_PRICE}. 4. For each payment: autofill it for 2 signers, POST ${PUBLIC_BASE}/vault-guard/cosign/<jobId> {"tx":…} → txBlob; add one operator signature (multisign) and submit.`,
     validate: guardInputProblem,
   } } : {}),
+  ...(deadman ? { deadman: {
+    agent: deadman.agent,
+    howToUse: `cappz-market deadman-create --node ${PUBLIC_BASE} --trustees trustees.json --threshold 2 --check-in-days 30 --grace-days 7 --content letter.pdf (builds and seals on your computer, pays ${DEADMAN_PRICE} XRP per 30 days, arms with a transaction from your wallet). Check in: cappz-market deadman-checkin --switch <id>. Free: GET ${PUBLIC_BASE}/deadman/release-key/<switchId>, GET ${PUBLIC_BASE}/deadman/switches/<switchId>[/release|/content]. Client: @cappz/sdk/deadman.`,
+    validate: (i) => deadmanInputProblem(i, NETWORK),
+    check: (i) => deadman.check(i),
+  } } : {}),
+  ...(xmlValidate.on ? { 'xml-validate': {
+    agent: xmlValidate.agent,
+    howToUse: xmlValidate.howToUse,
+    // POST /jobs is answered by xmlValidate.route (validation happens there, before any job exists).
+    validate: () => 'Send {"input":{"xml":"…"}} to /xml-validate/jobs.',
+  } } : {}),
   draw: {
     agent: draw,
     howToUse: `cappz-market hire ${PUBLIC_BASE}/draw --input '{"entries":["ann","bob","cy"],"winners":1,"public":true}' --max ${DRAW_PRICE} — or POST /jobs → pay the one stage → GET ${PUBLIC_BASE}/draw/commitments/<jobId> (share it before the draw) → after drawAt GET /jobs/<id>/stages/1/result (free)`,
@@ -750,7 +813,7 @@ const VARS = docVars({
   timestampPrice: TIMESTAMP_PRICE, webhookPrice: WEBHOOK_PRICE, webhookDays: WEBHOOK_DAYS,
   drawPrice: DRAW_PRICE, drawMaxDays: DRAW_MAX_DAYS, drawMinLeadSeconds: DRAW_MIN_LEAD_MS / 1000,
   vaultCheckPrice: VAULT_CHECK_PRICE, vaultGuardPrice: VAULT_GUARD_PRICE, vaultGuardDays: VAULT_GUARD_DAYS,
-  keyExposurePrice: KEY_EXPOSURE_PRICE,
+  keyExposurePrice: KEY_EXPOSURE_PRICE, xmlValidatePrice: XML_VALIDATE_PRICE, deadmanPrice: DEADMAN_PRICE,
   sealedPricePerGb: SEALED_PRICE, sealedDays: SEALED_SETTINGS.days, sealedGraceDays: SEALED_SETTINGS.graceDays,
   sealedMaxGb: SEALED_SETTINGS.maxGb, sealedMaxObjectMb: SEALED_SETTINGS.maxObjectBytes / 1024 ** 2,
   peerBase: env('CAPPZ_AGENT_PEER_BASE', '')!.replace(/\/+$/, ''),
@@ -764,8 +827,21 @@ const docsFor = (name?: string) => ({
   guide: `${PUBLIC_BASE}/${name ? `#try-${name}` : ''}`, llms: `${PUBLIC_BASE}/llms.txt`, openapi: `${PUBLIC_BASE}/openapi.json`,
   ...(name ? { skill: `${PUBLIC_BASE}/${name}/SKILL.md` } : { skills: Object.keys(AGENTS).map((n) => `${PUBLIC_BASE}/${n}/SKILL.md`) }),
   verifier: `${PUBLIC_BASE}/verify.mjs`,
+  agentCard: `${PUBLIC_BASE.replace(/\/agents$/, '')}/.well-known/agent-card.json`,
 });
 const signerInfo = () => ({ declaredBy: vouch ? { xrplAddress: vouch.address, walletPublicKey: vouch.wallet, declarationHash: vouch.hash, ...(vouch.anchor ? { onLedger: { network: vouch.anchor.network, txHash: vouch.anchor.txHash.toUpperCase() } } : {}), expiresAt: vouch.expiresAt, isPayTo: vouch.address === PAY_TO } : null });
+/** 16.7.0 — the instance's signed A2A card. Signing follows signed(): paused (served unsigned) while no valid declaration vouches for the key. */
+async function agentCard(): Promise<Response> {
+  const peer = env('CAPPZ_AGENT_PEER_BASE', '')!.replace(/\/+$/, '');
+  const paused = (mustBeDeclared() && !vouch) || (!!vouch && Date.now() >= Date.parse(vouch.expiresAt));
+  const card = await nodeAgentCard({
+    publicBase: PUBLIC_BASE, network: NETWORK, payTo: PAY_TO, version: sdkPackage.version,
+    agents: Object.entries(AGENTS).map(([id, a]) => ({ id, card: a.agent.card(), howToUse: a.howToUse })),
+    peer: peer ? { base: peer, network: NETWORK === 'mainnet' ? 'testnet' : 'mainnet' } : null,
+    signer: { publicKeyHex: key!.publicKeyHex, declaredBy: signerInfo().declaredBy, ...(vouch?.declaration ? { keyDeclaration: vouch.declaration } : {}) },
+  }, paused ? null : async (bytes) => new Uint8Array(await crypto.subtle.sign('Ed25519', key!.privateKey, bytes as BufferSource)));
+  return new Response(JSON.stringify(card, null, 2), { headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'public, max-age=300', ...(paused ? { 'x-cappz-card-signing': 'paused: no valid declaration of the node key' } : {}), ...CORS } });
+}
 const wantsHtml = (req: Request) => (req.headers.get('accept') ?? '').includes('text/html');
 
 function openapi(): unknown {
@@ -827,6 +903,17 @@ function openapi(): unknown {
           maxExposureDays: { type: 'integer', minimum: 1, maximum: 3650, default: 30, description: 'How long a signing key may stay exposed before rotation is due.' },
         },
       }),
+      ...(deadman ? {
+        ...agentPaths('deadman', { type: 'object', description: 'A new switch ({policy, periods?}: build it with buildSwitch in @cappz/sdk/deadman) or a renewal ({renews: switchId, periods?}); 1–12 periods of 30 days.', properties: { policy: { type: 'object' }, renews: { type: 'string', pattern: '^dms-[0-9a-f]{16}$' }, periods: { type: 'integer', minimum: 1, maximum: 12 } } }),
+        '/deadman/release-key/{switchId}': { get: { summary: 'The node\'s release key for a switch id (free, signed): seal the policy\'s verifiers, outer shares and escrow preimages to it', parameters: [{ name: 'switchId', in: 'path', required: true, schema: { type: 'string', pattern: '^dms-[0-9a-f]{16}$' } }], responses: { 200: { description: '{switchId, releaseKey, record}' } } } },
+        '/deadman/switches/{switchId}': { get: { summary: 'Public status: state, deadline, last check-in, paid until, signed records', parameters: [{ name: 'switchId', in: 'path', required: true, schema: { type: 'string' } }], responses: { 200: { description: 'Status' }, 404: { description: 'No paid switch' } } } },
+        '/deadman/switches/{switchId}/content': { post: { summary: 'Upload the content ciphertext the policy names (once)', requestBody: { required: true, content: { 'application/octet-stream': { schema: { type: 'string', format: 'binary' } } } }, responses: { 200: { description: 'Stored' }, 422: { description: 'Not the content the policy names' } } }, get: { summary: 'The ciphertext, after the trigger only', responses: { 200: { description: 'Bytes' }, 403: { description: 'Not triggered' } } } },
+        '/deadman/switches/{switchId}/release': { get: { summary: 'After the trigger: the inner boxes (one per trustee), escrow fulfillments and the signed trigger record', responses: { 200: { description: 'Release' }, 404: { description: 'Not released' } } } },
+      } : {}),
+      ...(xmlValidate.on ? {
+        ...agentPaths('xml-validate', { type: 'object', required: ['xml'], properties: { xml: { type: 'string', maxLength: 1048576, description: 'One ISO 20022 or FpML message as UTF-8 text (at most 1 MB, no DOCTYPE). Validated when the job opens and never stored; 422 lists the loaded schemas when its namespace has none, 413 when too large.' } } }),
+        '/xml-validate/schemas': { get: { summary: 'The schema sets this node validates against (free): namespace, family, FpML version, and the manifest SHA-256 results name', responses: { 200: { description: '{ schemaSet, loaded, validator, maxBytes }' } } } },
+      } : {}),
       ...(GUARD_SECRET ? {
         ...agentPaths('vault-guard', {
           type: 'object', required: ['account', 'policy'],
@@ -853,7 +940,7 @@ function openapi(): unknown {
   };
 }
 
-const ROUTE = /^\/agents\/(timestamp|webhook|draw|vault-check|vault-guard|key-exposure|sealed-store)(\/agent|\/health|\/jobs|\/jobs\/(job-[0-9a-f]{16})(\/payments|\/retry|\/stages\/(\d+)\/result)?|\/hooks\/(job-[0-9a-f]{16}))?\/?$/;
+const ROUTE = /^\/agents\/(timestamp|webhook|draw|vault-check|vault-guard|key-exposure|sealed-store|xml-validate|deadman)(\/agent|\/health|\/jobs|\/jobs\/(job-[0-9a-f]{16})(\/payments|\/retry|\/stages\/(\d+)\/result)?|\/hooks\/(job-[0-9a-f]{16}))?\/?$/;
 
 async function handle(req: Request): Promise<Response> {
   if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS });
@@ -907,6 +994,13 @@ async function handle(req: Request): Promise<Response> {
     }
     return json(405, { error: 'Method not allowed.' });
   }
+  if (req.method === 'GET' && url.pathname === '/.well-known/agent-card.json') return agentCard();
+  if (url.pathname === '/agents/xml-validate' || url.pathname.startsWith('/agents/xml-validate/')) {
+    if (!xmlValidate.on) return json(503, { error: `The ISO 20022 / FpML validator is off on this node right now: no XSD schema set is loaded. The other agents run as usual.`, docs: docsFor() });
+    const xr = await xmlValidate.route(req, url);
+    if (xr) return xr;
+  }
+  if (url.pathname.startsWith('/agents/deadman/') && deadman) { const dr = await deadman.route(req, url); if (dr) return dr; }
   if (url.pathname.startsWith('/agents/sealed-store/') && !sealed) return json(503, { error: 'The sealed store is off on this node right now: its storage drive is unavailable. Try again later.' });
   const sr = sealed ? await sealed.route(req, url) : null;
   if (sr) return sr;

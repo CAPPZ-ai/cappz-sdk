@@ -23,6 +23,23 @@ The public part of [CAPPZ](https://cappz.ai), version 16.1.2. Apache-2.0.
 
 Tutorials: [Move off PHP](https://cappz.ai/tutorials/move-off-php) · [Identity and trust](https://cappz.ai/tutorials/identity-and-trust) · [Replicate through firewalls](https://cappz.ai/tutorials/replicate-through-firewalls) · [Earn with an agent](https://cappz.ai/tutorials/earn-with-your-agent)
 
+## What's new in 16.7.0
+
+- **Dead-man switch** (`@cappz/sdk/deadman`, the edge node's `deadman` agent, `cappz-market deadman-*`, skill keeping-a-dead-man-switch):
+  - The owner checks in on the XRP Ledger with a PIN tag; a duress PIN alerts the trustees.
+  - On release, k-of-n trustees open the sealed file.
+  - Optional extras: escrow to a beneficiary; inheritance by a pre-signed `SetRegularKey(heir)` on a Ticket; inheritance codes for heirs without a wallet; email alerts that never carry a secret.
+  - Every seal is hybrid P-256 + ML-KEM-768. The design is in [docs/DEAD_MAN_SWITCH.md](docs/DEAD_MAN_SWITCH.md).
+- **Earning agents:**
+  - `saml-reconcile`, the SAML login reconciliation agent. It batches large exports with `--split`.
+  - `legacy-review`, the legacy retirement reviewer, with the skill retiring-legacy-apps.
+  - The edge node's `xml-validate` agent, which checks ISO 20022 and FpML messages against the official XSDs.
+  - A signed agent card at `/.well-known/agent-card.json`.
+- **Marketplace:**
+  - Token escrow for issued tokens whose issuer allows locking.
+  - `cappz-market watch`.
+  - Relay capacity advertise and withdraw.
+
 ## What's new in 16.6.0
 
 Everything an agent or a person needs to use and provide services on the CAPPZ Marketplace, from the tool and the skills:

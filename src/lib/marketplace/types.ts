@@ -12,6 +12,7 @@ import type { FeeTerms } from './fees';
 import type { PaymentFunding } from './stageMath';
 import type { RoyaltyLeg } from '../skills/royaltyRouting';
 import type { Currency, RailId } from './paymentAssets';
+import type { TokenEscrowBasis } from './tokenEscrow';
 import type { KeyDeclaration, KeyRevocation } from '../identity/keyDeclaration';
 import type { PrincipalCredentialRef } from './principalCredential';
 import type { AcceptanceSpec } from './acceptance';
@@ -181,6 +182,11 @@ export interface ContractTerms {
   fees?: FeeTerms | null;
   /** The rail frozen when the contract formed (paymentAssets.defaultRail); absent on deals formed before 15.31.0 = the asset's default. */
   rail?: RailId;
+  /**
+   * v16.7: an issued-token deal on `ledger-escrow` — the issuer facts (currency, issuer, trust-line locking allowed, no
+   * transfer fee) read from the validated ledger when the deal formed, frozen with the rail. Absent on every other deal.
+   */
+  tokenEscrow?: TokenEscrowBasis;
   /** A third party named at formation who may affirm milestones besides the buyer (never the seller). The buyer still pays; disputes and operator rulings remain the fallback. */
   evaluatorId?: string;
 }

@@ -42,10 +42,10 @@ export interface TrustLineFacts { present: boolean | null; balance: string | nul
 export interface AssetFacts {
   code: Currency; label: string; availability: string; issuer: string | null;
   /** Issuer flags that decide whether the token can move at all, and whether it can be escrowed (trust-line locking). */
-  issuerFlags: { globalFreeze: boolean; requireAuth: boolean; allowTrustLineLocking: boolean } | null;
+  issuerFlags: { globalFreeze: boolean; requireAuth: boolean; allowTrustLineLocking: boolean; /** v16.7: the issuer's TransferRate (1e9 = no fee; absent on reports before 16.7). */ transferRate?: number } | null;
   recipient: TrustLineFacts | null;
   payer: TrustLineFacts | null;
-  /** Escrow of this token is possible only when the issuer allows trust-line locking; otherwise it is paid stage by stage. */
+  /** The ledger can escrow this token (the issuer allows trust-line locking). A marketplace deal formed now escrows it per stage only if, in addition, the issuer charges no transfer fee (tokenEscrow.ts); otherwise it is paid stage by stage. */
   escrowable: boolean | null;
 }
 
@@ -117,7 +117,8 @@ export async function readAssetFacts(network: XrplNetwork, code: Currency, recip
   try {
     const r = await xrplRpc<{ account_data: Record<string, unknown> }>(network, 'account_info', { account: t.issuer, ledger_index: 'validated' }, fetcher);
     const f = Number(r.account_data.Flags ?? 0);
-    base.issuerFlags = { globalFreeze: !!(f & LSF.globalFreeze), requireAuth: !!(f & LSF.requireAuth), allowTrustLineLocking: !!(f & LSF.allowTrustLineLocking) };
+    const rate = Number(r.account_data.TransferRate ?? 0);
+    base.issuerFlags = { globalFreeze: !!(f & LSF.globalFreeze), requireAuth: !!(f & LSF.requireAuth), allowTrustLineLocking: !!(f & LSF.allowTrustLineLocking), transferRate: rate === 0 ? 1_000_000_000 : rate };
     base.escrowable = base.issuerFlags.allowTrustLineLocking;
   } catch { /* issuer unreadable: flags stay null (unknown, not "fine") */ }
   if (recipient) base.recipient = await readTrustLine(network, recipient, t.issuer, t.currencyHex, fetcher);
@@ -133,7 +134,10 @@ export function judgeAsset(a: AssetFacts, amount: number | undefined): Reason[] 
   else {
     if (a.issuerFlags.globalFreeze) r.push({ level: 'stop', code: 'asset-frozen', text: `The ${a.label} issuer has frozen the token: it cannot move.` });
     if (a.issuerFlags.requireAuth && a.recipient?.present && a.recipient.authorized === false) r.push({ level: 'stop', code: 'line-not-authorized', text: `The issuer requires authorized trust lines and the recipient's is not authorized.` });
-    r.push({ level: 'info', code: a.issuerFlags.allowTrustLineLocking ? 'asset-escrowable' : 'asset-staged', text: a.issuerFlags.allowTrustLineLocking ? `${a.label} can be escrowed on the ledger (the issuer allows trust-line locking).` : `${a.label} cannot be escrowed (the issuer does not allow trust-line locking): it is paid stage by stage when each stage is accepted.` });
+    const fee = a.issuerFlags.transferRate !== undefined && a.issuerFlags.transferRate !== 1_000_000_000;
+    if (!a.issuerFlags.allowTrustLineLocking) r.push({ level: 'info', code: 'asset-staged', text: `${a.label} cannot be escrowed (the issuer does not allow trust-line locking): it is paid stage by stage when each stage is accepted.` });
+    else if (fee) r.push({ level: 'info', code: 'asset-escrowable', text: `${a.label} can be escrowed on the ledger (the issuer allows trust-line locking), but the issuer charges a transfer fee that an escrow deducts at finish, so marketplace deals in it are paid stage by stage.` });
+    else r.push({ level: 'info', code: 'asset-escrowable', text: `${a.label} can be escrowed on the ledger (the issuer allows trust-line locking): a deal formed in it now escrows each stage (30-day CancelAfter); deals formed earlier keep the rail they formed on. The recipient needs a trust line for the finish.` });
   }
   if (a.recipient) {
     if (a.recipient.error) r.push({ level: 'warn', code: 'recipient-line-unreadable', text: `The recipient's ${a.label} trust line could not be read (${a.recipient.error}).` });

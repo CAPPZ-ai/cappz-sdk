@@ -36,14 +36,22 @@ if ($sealed) {
   try { New-Item -ItemType Directory -Force $sealed -ErrorAction Stop | Out-Null; $sealedGrant = ",`"$sealed`"" }
   catch { Add-Content $log "[run-agents$suffix] $(Get-Date -Format s) sealed store folder $sealed unavailable ($($_.Exception.Message)); sealed store off until the drive is back and the agents restart" }
 }
+# 16.7.0: the xml-validate agent reads the ISO 20022 / FpML schemas from CAPPZ_XSD_DIR (fetched once with tools/fetch-xsd.ts; read only).
+# Missing folder: the agent stays off (503) and the others start.
+$xsd = $env:CAPPZ_XSD_DIR
+$xsdGrant = ''
+if ($xsd) {
+  if (Test-Path $xsd) { $xsdGrant = ",`"$xsd`"" }
+  else { Add-Content $log "[run-agents$suffix] $(Get-Date -Format s) schema folder $xsd not found; xml-validate off (run tools/fetch-xsd.ts --out $xsd)" }
+}
 $env:DENO_DIR = "$node\deno-cache"
 $env:NO_COLOR = '1'
 $mutex = New-Object System.Threading.Mutex($false, "Local\cappz-agents$suffix")
 if (-not $mutex.WaitOne(0)) { exit 0 }
 $deno = "$env:USERPROFILE\.deno\bin\deno.exe"
 # --cached-only: no code downloads at run time (deno cache the server once after setup).
-# Network: XRPL (payments) and the 127.0.0.1 listener. Reads the SDK, $data (its jobs and results), the key declarations and the sealed store; writes only $data and the sealed store.
-$denoArgs = "run --cached-only --config `"$sdk\deno.json`" --allow-net --allow-read=`"$sdk`",`"$data`",`"$decl`",`"$revs`"$sealedGrant --allow-write=`"$data`"$sealedGrant --allow-env `"$server`""
+# Network: XRPL (payments) and the 127.0.0.1 listener. Reads the SDK, $data (its jobs and results), the key declarations, the sealed store and the XSD schemas; writes only $data and the sealed store.
+$denoArgs = "run --cached-only --config `"$sdk\deno.json`" --allow-net --allow-read=`"$sdk`",`"$data`",`"$decl`",`"$revs`"$xsdGrant$sealedGrant --allow-write=`"$data`"$sealedGrant --allow-env `"$server`""
 while ($true) {
   cmd /c "`"$deno`" $denoArgs >> `"$log`" 2>&1"
   Add-Content $log "[run-agents$suffix] $(Get-Date -Format s) agents exited ($LASTEXITCODE); restarting in 10 s"

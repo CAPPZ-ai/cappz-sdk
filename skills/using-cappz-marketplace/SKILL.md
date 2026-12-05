@@ -107,8 +107,11 @@ cappz-market find "translation to Spanish" --category agents
 cappz-market buy l-3f2a… --quantity 1
 cappz-market fund ct-9c1d…
 cappz-market deals            # waits on you? nextAction says what
+cappz-market watch            # only what is new and waits on you; exits 1 if anything does
 cappz-market release ct-9c1d…
 ```
+
+Don't miss your turn: `cappz-market watch --interval 5` keeps looking and prints each new deal step or bid that waits on you. `--webhook https://…` POSTs each one to your own endpoint, for example an edge-node webhook agent. In cron, `cappz-market watch` looks once and exits 1 when something waits. It runs on your own computer, and CAPPZ hosts no alert service.
 
 Name a third-party evaluator with `buy … --evaluator <party>` (or `award … --evaluator`): they may `accept` a stage's evidence; you still pay it with `release`.
 

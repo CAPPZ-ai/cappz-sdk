@@ -4,7 +4,12 @@
  * Provenance: m/44'/144'/100'/principles/cope/v1
  *
  * Bid/ask pricing for A2A sync. Base prices are self-sent config TXs to the
- * wallet's own /admin/in-queue (Tx.Amount = price). Orders derive their price
+ * wallet's own /admin/in-queue (Tx.Amount = price): BaseSyncPriceOffered
+ * (ask) and BaseSyncPriceBid (bid). 16.7.0: the bid was BasePriceSyncRequested,
+ * but a self-sent config asks nobody to decide anything, so the …Requested
+ * suffix (requester sends XRequested, a decider replies) did not fit. New
+ * records use BaseSyncPriceBid; old BasePriceSyncRequested records still
+ * replay as bids (LEGACY_BASE_PRICE_EVENTS), so no history is rewritten. Orders derive their price
  * from the latest base (latest wins) and may override with a fixed amount or
  * a ±% of base. Units: flat, per-KB, per-MB. Offerers are paid on-chain via
  * SyncPaymentSettled before a session opens; 0 CAPPZ still writes the record.
@@ -24,10 +29,19 @@ export interface SyncPrice {
 }
 
 export const DEFAULT_SYNC_PRICE_CAPPZ = 0;
-export const BASE_PRICE_EVENT: Record<SyncPriceSide, 'BaseSyncPriceOffered' | 'BasePriceSyncRequested'> = {
+export const BASE_PRICE_EVENT: Record<SyncPriceSide, 'BaseSyncPriceOffered' | 'BaseSyncPriceBid'> = {
   offer: 'BaseSyncPriceOffered',
-  request: 'BasePriceSyncRequested',
+  request: 'BaseSyncPriceBid',
 };
+/** Names earlier releases wrote for the same config; read, never written. */
+export const LEGACY_BASE_PRICE_EVENTS: Record<SyncPriceSide, readonly string[]> = {
+  offer: [],
+  request: ['BasePriceSyncRequested'],
+};
+/** True when the event is a base-price config for this side (current or legacy name). */
+export function isBasePriceEvent(eventType: string, side: SyncPriceSide): boolean {
+  return eventType === BASE_PRICE_EVENT[side] || LEGACY_BASE_PRICE_EVENTS[side].includes(eventType);
+}
 
 const UNIT_BYTES: Record<Exclude<SyncPriceUnit, 'flat'>, number> = { 'per-KB': 1024, 'per-MB': 1_048_576 };
 /** Smallest CAPPZ unit used for rounding payments (6 decimals). */
@@ -64,9 +78,8 @@ export function applyPriceAdjustment(base: number, adjustment?: SyncPriceAdjustm
 
 /** Latest self-sent base price for a wallet/side (latest wins); defaults to 0 CAPPZ flat. */
 export function resolveBaseSyncPrice(events: A2ASyncEvent[], walletAddress: string, side: SyncPriceSide): { amount: number; unit: SyncPriceUnit; txId?: string; timestamp?: string } {
-  const type = BASE_PRICE_EVENT[side];
   const latest = events
-    .filter((e) => e.eventType === type && String(e.data.walletAddress ?? '') === walletAddress)
+    .filter((e) => isBasePriceEvent(e.eventType, side) && String(e.data.walletAddress ?? '') === walletAddress)
     .sort((a, b) => b.timestamp.localeCompare(a.timestamp) || b.txId.localeCompare(a.txId))[0];
   if (!latest) return { amount: DEFAULT_SYNC_PRICE_CAPPZ, unit: 'flat' };
   const amount = Number(latest.data.amount);
@@ -75,7 +88,7 @@ export function resolveBaseSyncPrice(events: A2ASyncEvent[], walletAddress: stri
 
 export function baseSyncPriceHistory(events: A2ASyncEvent[], walletAddress: string | undefined, side: SyncPriceSide) {
   return events
-    .filter((e) => e.eventType === BASE_PRICE_EVENT[side] && (!walletAddress || String(e.data.walletAddress ?? '') === walletAddress))
+    .filter((e) => isBasePriceEvent(e.eventType, side) && (!walletAddress || String(e.data.walletAddress ?? '') === walletAddress))
     .sort((a, b) => b.timestamp.localeCompare(a.timestamp))
     .map((e) => ({ txId: e.txId, walletAddress: String(e.data.walletAddress ?? ''), amount: Number(e.data.amount) || 0, unit: isSyncPriceUnit(e.data.unit) ? e.data.unit : 'flat' as SyncPriceUnit, timestamp: e.timestamp }));
 }

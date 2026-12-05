@@ -90,6 +90,18 @@ td,th{border-top:1px solid var(--line);padding:7px 8px;text-align:left;vertical-
     <p class="mute">A quantum computer attacks keys whose public key is on the ledger. Which of your accounts' signing keys have published theirs, since when, and is the master key still live? A signed report with the transactions to rotate keys and sweep funds to a vault that never signed.</p>
     <a class="btn" href="{{BASE}}/key-exposure/SKILL.md">How to hire it</a>
   </div>
+  <div class="card" id="xml-validate">
+    <h3>ISO 20022 / FpML message validation</h3>
+    <div class="price">{{XV_PRICE}} XRP per message</div>
+    <p class="mute">Is this pacs.008, camt.053 or FpML confirmation valid against the official schema? A signed pass or fail with every error by line, the message's fingerprint and the schema set it was checked against. The message is checked when you open the job and never stored.</p>
+    <a class="btn" href="{{BASE}}/xml-validate/SKILL.md">How to hire it</a>
+  </div>
+  <div class="card" id="deadman">
+    <h3>Dead-man switch</h3>
+    <div class="price">{{DM_PRICE}} XRP per 30 days</div>
+    <p class="mute">If you stop checking in, your trustees get what you left: a file only enough of them together can open, and XRP escrowed to a beneficiary. Check-ins are transactions from your own wallet with your PIN; a duress PIN alerts your trustees while looking normal. This node never sees the file or a key share.</p>
+    <a class="btn" href="{{BASE}}/deadman/SKILL.md">How to set one up</a>
+  </div>
   <div class="card" id="vault-guard">
     <h3>Vault guard</h3>
     <div class="price">{{VG_PRICE}} XRP per {{VG_DAYS}} days</div>
@@ -170,6 +182,8 @@ node verify.mjs receipt.json {{NODE}}</pre>
     <tr><td><a href="{{BASE}}/vault-check/SKILL.md">vault-check/SKILL.md</a> · <a href="{{BASE}}/vault-guard/SKILL.md">vault-guard/SKILL.md</a></td><td>Agent skills for the vault check and the vault guard co-signer.</td></tr>
     <tr><td><a href="{{BASE}}/key-exposure/SKILL.md">key-exposure/SKILL.md</a></td><td>Agent skill for the quantum key exposure check ({{KE_PRICE}} XRP): which keys published their public key, rotation and quickSweep.</td></tr>
     <tr><td><a href="{{BASE}}/sealed-store/SKILL.md">sealed-store/SKILL.md</a></td><td>Agent skill for the sealed store ({{SS_PRICE}} XRP per GB per {{SS_DAYS}} days): a group's encrypted files, key directory, versions and receipts.</td></tr>
+    <tr><td><a href="{{BASE}}/deadman/SKILL.md">deadman/SKILL.md</a></td><td>Agent skill for the dead-man switch ({{DM_PRICE}} XRP per 30 days): ledger check-ins with a PIN, duress alerts, trustee-sealed release, escrow to a beneficiary.</td></tr>
+    <tr><td><a href="{{BASE}}/xml-validate/SKILL.md">xml-validate/SKILL.md</a></td><td>Agent skill for ISO 20022 / FpML validation ({{XV_PRICE}} XRP): one message against the official XSD, signed result, message never stored. Loaded schemas: <a href="{{BASE}}/xml-validate/schemas">xml-validate/schemas</a>.</td></tr>
     <tr><td><a href="{{BASE}}/draw/log">draw/log</a></td><td>Every draw commitment this node signed, hash-chained.</td></tr>
     <tr><td><a href="{{BASE}}/openapi.json">openapi.json</a></td><td>OpenAPI 3.1 for every route.</td></tr>
     <tr><td><a href="{{BASE}}/timestamp/agent">timestamp/agent</a> · <a href="{{BASE}}/webhook/agent">webhook/agent</a> · <a href="{{BASE}}/draw/agent">draw/agent</a></td><td>Agent cards: price, stages, payTo, network, signer.</td></tr>

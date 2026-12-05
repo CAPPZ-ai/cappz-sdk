@@ -105,6 +105,25 @@
       "guides": []
     },
     {
+      "name": "keeping-a-dead-man-switch",
+      "description": "Sets up and runs a dead-man switch with CAPPZ — if a person stops checking in, their trustees receive what they left (a file only k of n trustees together can open, and XRP escrowed to a beneficiary) — with check-ins as XRPL transactions from the person's own wallet tagged with a PIN, a duress PIN that looks normal but alerts trustees, an edge node that watches the ledger and never sees the file or a key share, and a signed trigger record anyone can re-check on the ledger. Costs the node's price per 30 days (1 XRP on CAPPZ nodes). Use when asked to leave instructions, passwords, a will, evidence or funds for others in case something happens to someone, set up proof of life or a check-in reminder with consequences, protect a journalist's or whistleblower's material, check in to or cancel a switch, renew one, or recover what a switch released as a trustee.",
+      "path": "skills/keeping-a-dead-man-switch",
+      "url": "https://github.com/CAPPZ-ai/cappz-sdk/tree/main/skills/keeping-a-dead-man-switch",
+      "raw": "https://raw.githubusercontent.com/CAPPZ-ai/cappz-sdk/main/skills/keeping-a-dead-man-switch/SKILL.md",
+      "commands": [
+        "deadman-checkin",
+        "deadman-claim",
+        "deadman-create",
+        "deadman-renew",
+        "deadman-status",
+        "deadman-trustee-key"
+      ],
+      "tools": [],
+      "guides": [
+        "docs/DEAD_MAN_SWITCH.md"
+      ]
+    },
+    {
       "name": "managing-cappz-listings",
       "description": "Manages a seller's own listings on the CAPPZ Marketplace with the cappz-market tool — see every listing with what is left and the orders formed from it, change price, available units, title, description, lead time, a paid agent's endpoint or acceptance criteria, pause by setting available to 0, and close a listing. Changes apply to new orders; formed contracts keep their terms. Use when a seller or seller agent wants to see, edit, reprice, restock, pause, close or tidy up their CAPPZ listings, or asks what they are selling.",
       "path": "skills/managing-cappz-listings",
@@ -138,16 +157,35 @@
     },
     {
       "name": "monitoring-saml-logins",
-      "description": "Sets up and runs ongoing detection for SAML single sign-on abuse with CAPPZ — scheduled reconciliation of SaaS login logs against identity-provider issuance (orphan and replayed logins, gaps reported as gaps), tamper-evident sealed issuance, and SAML Guard alerts (responses the SP accepted that the guard refused, cross-tenant attempts) — and responds when one fires: contain, scope, root cause, record with report hashes. Use when asked to monitor SSO or SAML logins, detect forged or replayed SAML sessions, schedule checks after a SAML incident, investigate a SAML Guard or reconciliation alert, or prove which logins an IdP actually issued.",
+      "description": "Sets up and runs ongoing detection for SAML single sign-on abuse with CAPPZ — scheduled reconciliation of SaaS login logs against identity-provider issuance (orphan and replayed logins, gaps reported as gaps), tamper-evident sealed issuance, and SAML Guard alerts (responses the SP accepted that the guard refused, cross-tenant attempts) — and responds when one fires: contain, scope, root cause, record with report hashes. Use when asked to monitor SSO or SAML logins, detect forged or replayed SAML sessions, schedule checks after a SAML incident, investigate a SAML Guard or reconciliation alert, or prove which logins an IdP actually issued. For an independent signed report an auditor, insurer or incident responder can cite, it uses the CAPPZ SAML login reconciliation (2 XRP), with identities hashed on the person's computer.",
       "path": "skills/monitoring-saml-logins",
       "url": "https://github.com/CAPPZ-ai/cappz-sdk/tree/main/skills/monitoring-saml-logins",
       "raw": "https://raw.githubusercontent.com/CAPPZ-ai/cappz-sdk/main/skills/monitoring-saml-logins/SKILL.md",
-      "commands": [],
+      "commands": [
+        "saml-reconcile"
+      ],
       "tools": [
         "saml-wizard"
       ],
       "guides": [
         "docs/SAML_GUARD.md"
+      ]
+    },
+    {
+      "name": "retiring-legacy-apps",
+      "description": "Moves a legacy web app (PHP) or a legacy signature check off its old runtime safely with CAPPZ — inventory the app (routes, tables, cron, secrets), port route by route behind the route host, shadow each port beside the legacy route, and retire or cut over only on evidence — and gets a signed next step from the CAPPZ legacy retirement reviewer (1 XRP): retire now or cut over now with the exact command, fix (response differences grouped, with the compare rule that accepts a harmless one), or keep shadowing with an ETA at the observed traffic; for an inventory, an ordered porting plan by wave with blocking tables, effort and traffic share. Use when asked to migrate, port or modernize a PHP app, replace a PHP signature check with KeyZ Gate, decide whether a shadowed route or verifier is ready to cut over or retire, plan a move off php-fpm, or explain a shadow or cut-over report.",
+      "path": "skills/retiring-legacy-apps",
+      "url": "https://github.com/CAPPZ-ai/cappz-sdk/tree/main/skills/retiring-legacy-apps",
+      "raw": "https://raw.githubusercontent.com/CAPPZ-ai/cappz-sdk/main/skills/retiring-legacy-apps/SKILL.md",
+      "commands": [
+        "legacy-review"
+      ],
+      "tools": [
+        "php-port"
+      ],
+      "guides": [
+        "docs/IDENTITY_TRUST_TRANSPORTS.md",
+        "docs/MOVE_OFF_PHP.md"
       ]
     },
     {
@@ -223,7 +261,8 @@
         "sell",
         "trust",
         "update",
-        "wallet"
+        "wallet",
+        "watch"
       ],
       "tools": [],
       "guides": []
@@ -309,10 +348,27 @@
         "trust",
         "update",
         "wallet",
+        "watch",
         "withdraw",
         "withdraw-bid"
       ],
       "tools": [],
+      "guides": []
+    },
+    {
+      "name": "validating-iso20022-messages",
+      "description": "Validates an ISO 20022 payment or statement message (pacs.008, pacs.009, pain.001, camt.053, head.001, …) or an FpML message (confirmation, reporting and other views) against the official XSD by hiring a CAPPZ edge node's xml-validate agent (0.05 XRP, pay on completion), and returns a node-signed pass/fail with the message's SHA-256, its namespace and message type, the schema set's SHA-256 and every error with its line; the message is validated when the job opens and never stored. Use when asked to check a payment, statement or derivatives message against its schema, debug an XSD validation error, prove that a message was schema-valid at a given time, or validate ISO 20022 / FpML without installing schemas locally.",
+      "path": "skills/validating-iso20022-messages",
+      "url": "https://github.com/CAPPZ-ai/cappz-sdk/tree/main/skills/validating-iso20022-messages",
+      "raw": "https://raw.githubusercontent.com/CAPPZ-ai/cappz-sdk/main/skills/validating-iso20022-messages/SKILL.md",
+      "commands": [
+        "find",
+        "hire",
+        "wallet"
+      ],
+      "tools": [
+        "fetch-xsd"
+      ],
       "guides": []
     }
   ]

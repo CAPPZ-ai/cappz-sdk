@@ -10,7 +10,7 @@ export type { ByteDuplex, EdgePeerSession } from '../lib/sync/edgeSession';
 export { connectThroughFirewall, requestReplicaConnect, openHttpsTunnel, inProcessFetch, CARRIER_LADDER, RUNG_LABEL } from '../lib/sync/transports/httpsTunnel';
 export type { HttpsTunnel, HttpsTunnelOptions, TunnelStats, ConnectOptions, FetchLike } from '../lib/sync/transports/httpsTunnel';
 export { createHttpsRelay, REPLICA_CONNECT_BPMN_PATH } from '../lib/sync/transports/httpsRelay';
-export type { HttpsRelay, RelayPolicy, RelayStats, CarrierRung, RendezvousRequest, RendezvousDecision, RendezvousOffer, RendezvousReject } from '../lib/sync/transports/httpsRelay';
+export type { HttpsRelay, RelayPolicy, RelayStats, RelayChannelStore, RelayChannelEntry, PersistedChannel, CarrierRung, RendezvousRequest, RendezvousDecision, RendezvousOffer, RendezvousReject } from '../lib/sync/transports/httpsRelay';
 export { proxiedFetch, PROXY_PROFILES } from '../lib/sync/transports/proxySimulator';
 export type { ProxyProfile, ProxyCounters } from '../lib/sync/transports/proxySimulator';
 // v15-03-00 — Ed25519 hello and beacon signatures (WebCrypto); checks return a lifecycle state.
@@ -44,3 +44,6 @@ export { putBody, readBody, parseManifest, CHUNK_BYTES } from '../lib/sync/chunk
 export type { ChunkManifest, ReadResult } from '../lib/sync/chunkedBodies';
 export { flowOwner, assignFlows, createFeedSender, createFeedReceiver, FEED_MAX_NACK } from '../lib/sync/farmFeed';
 export type { FarmNode, FeedDatagram, Delivery } from '../lib/sync/farmFeed';
+// 16.7.0 — an edge node sells relay/replication capacity: node-signed SyncCapabilityAdvertised / SyncCapabilityWithdrawn, replayed by buyers.
+export { capacityAdvertisedTx, capacityWithdrawnTx, signCapacityTx, replayRelayCapacity, validateRelayCapacityOffer, relayCapabilityHash, relayCapacityQuote, partnerCapabilitiesOf, DEFAULT_RELAY_PRICES } from '../lib/sync/relayCapability';
+export type { RelayCapacityOffer, RelayCapacityPrices, RelayCapacity, RelayService, RelayMarketNetwork, ListedRelayCapacity, RelayCapacityReplay } from '../lib/sync/relayCapability';

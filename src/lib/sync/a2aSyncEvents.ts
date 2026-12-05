@@ -38,6 +38,9 @@ export const A2A_SYNC_EVENT_TYPES = [
   'SyncCompleted',
   // v12-21-07 — bid/ask pricing + on-chain settlement
   'BaseSyncPriceOffered',
+  // 16.7.0 — the self-sent bid config (was BasePriceSyncRequested: no decider replies to it)
+  'BaseSyncPriceBid',
+  /** @deprecated legacy name of BaseSyncPriceBid; replayed, never written (a2aSyncPricing.ts) */
   'BasePriceSyncRequested',
   'SyncPaymentSettled',
   // v15-03-00 — refund remediation for a rejected sync (a2a-sync.bpmn SyncRefund):

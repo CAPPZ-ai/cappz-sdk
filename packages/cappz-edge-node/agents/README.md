@@ -8,6 +8,8 @@ Pay-per-job agents an edge node can sell on the CAPPZ Marketplace, built on the 
 | `webhook` | A webhook URL for 30 days. Each POST becomes a signed record, and at the end a signed bundle of all records. | 2 XRP | 30% deposit opens the URL; 70% when the bundle is ready |
 | `draw` (15.47.0) | A fair draw: winners picked from a list by the hash of an XRP Ledger ledger closed after the list was locked. Anyone can recompute them. | 0.1 XRP | Pay first (the whole price); the signed draw is free when ready |
 | `vault-check` (15.49.0) | A signed report on a pooled XRPL account: whether a guard co-signer is load-bearing or a stolen key could move money alone; with a policy, the worst case; with the guard's approvals, every recent outflow matched. Read from the ledger, no key held. | 1 XRP | On completion |
+| `xml-validate` (16.7.0) | One ISO 20022 or FpML message validated against the official XSD (libxml2 in WASM): signed pass/fail, message SHA-256, namespace and message type, schema set SHA-256, errors by line. The message is validated when the job opens and never stored. Needs schemas in `CAPPZ_XSD_DIR`. | 0.05 XRP | On completion |
+| `deadman` (16.7.0) | A dead-man switch: the owner checks in with XRPL transactions from their own account tagged with a PIN; on a missed deadline plus grace the node publishes trustee-sealed key shares (k of n) and escrow fulfillments, with a signed trigger record citing the ledger. A duress PIN alerts trustees. The node never sees the content or a share. Needs `CAPPZ_DEADMAN_SECRET`. Guide: [docs/DEAD_MAN_SWITCH.md](../../../docs/DEAD_MAN_SWITCH.md). | 1 XRP per 30 days | Pay first, 1–12 periods; the period report is free |
 | `vault-guard` (15.49.0) | The node is the vault's guard co-signer for 30 days: co-signs only inside the owner's outflow policy, signs every decision, reconciles every 10 minutes and POSTs an alert on any outflow it did not approve, then a signed period report. Needs `CAPPZ_VAULT_GUARD_SECRET`. | 10 XRP per 30 days | Pay first, **from the vault**; the report is free |
 
 Each agent speaks the paid-agent protocol that `cappz-market hire` uses (see [skills/hiring-cappz-paid-agents](../../../skills/hiring-cappz-paid-agents/SKILL.md)). The server also serves docs for both kinds of reader, filled with the instance's live price, network, payout address and signer:
@@ -21,6 +23,7 @@ Each agent speaks the paid-agent protocol that `cappz-market hire` uses (see [sk
 | `/agents/verify.mjs` | Offline verifier: `node verify.mjs receipt.json <node key, or the declaring wallet's r-address>` (Node 20+ or Deno, no dependencies) |
 | `/agents/key-declarations.json` | The wallet-signed declaration of the node key and any revocations (15.44.0) |
 | `/agents/<agent>/agent` | Agent card (price, stages, payTo, network, signer) with a `docs` field linking the above |
+| `/.well-known/agent-card.json` | 16.7.0: one signed A2A agent card for the instance: every agent with price, network, stages and docs, the peer instance (`CAPPZ_AGENT_PEER_BASE`) and who declared the node key. Signed by the node key (detached JWS, `verifyAgentCard` in `@cappz/sdk/marketplace` checks it); served unsigned, with header `x-cappz-card-signing: paused`, while signing is paused. The proxy must route this path (see Run). |
 
 A browser opening an agent's URL, for example from its marketplace card, is redirected to that agent's try-it form.
 
@@ -56,6 +59,17 @@ Storage a group of wallets shares and only its members can open (`sealed.ts` rul
 - **Writes.** `POST /agents/sealed-store/boxes/<boxId>/objects`: sealed bytes as the body, the wallet-signed write record (base64url JSON) in `x-cappz-sealed-record`. The node checks signature, writer, clock (±10 min), size and SHA-256 while streaming, object size (`CAPPZ_SEALED_MAX_OBJECT_MB`, default 256), quota, and that the record names the object's current version (409 otherwise), then signs `SealedObjectStored`. `POST …/purges` frees a version (`SealedVersionPurged`). Reads (`GET …/boxes/<id>`, `GET …/blobs/<sha256>`) and the key directory (`POST /keys`, `POST /keys/revocations`, `GET /keys/<wallet>`) are free.
 - **Drive and capacity.** `CAPPZ_SEALED_STORE_DIR` puts the store on any drive (a USB disk, e.g. `D:\cappz-sealed`), one subfolder per network; `run-agents.ps1` grants read and write there. If the drive is missing at start, the sealed store answers 503 and the other agents run. `CAPPZ_SEALED_MAX_GB` (default 50) caps what the instance sells at once: quotas of paid boxes that are active or in grace (16.5.1: unpaid openings reserve nothing, so nobody can block the node with free openings; two buyers paying for the last space at once may oversell it by one box, and each box still enforces its own quota). Keep the sum over instances under the drive's free space.
 - **Tests:** rules in `src/test/edge-node-sealed.test.ts`; the routes end to end under Deno: `deno test --config deno.json --allow-read --allow-write --allow-env packages/cappz-edge-node/agents/sealed_server_test.ts`.
+
+## ISO 20022 / FpML validation (16.7.0)
+
+`xmlValidate.ts` on `src/lib/xml/xsdValidation.ts` (libxml2 compiled to WebAssembly: npm `xmllint-wasm`, MIT, runs in a worker thread under Deno and Node; no disk, no network).
+
+- **Schemas are not shipped.** ISO 20022 and FpML redistribution terms are not the SDK's to decide, so each operator fetches them once: `deno run --config sdk-<commit>\deno.json --allow-net=www.iso20022.org --allow-read --allow-write sdk-<commit>\packages\cappz-edge-node\tools\fetch-xsd.ts --out <node folder>\xsd --iso default` downloads the common payments, statements and header messages from the ISO 20022 catalogue (or `--iso pacs.008.001.08,…`). FpML downloads need a free fpml.org login: download the view's XSD zip from the spec page and add it with `--fpml <zip> [--fpml-view confirmation]`. The tool writes `manifest.json` (file, SHA-256, source URL, fetch time); `--check` re-hashes everything.
+- **Settings:** `CAPPZ_XSD_DIR=<node folder>\xsd` (both instances may share it; `run-agents.ps1` grants read there) and `CAPPZ_XML_VALIDATE_PRICE_XRP` (default 0.05). At start every file is checked against the manifest; a bad set is skipped (logged). No folder or no loadable set: the agent is off (503 with a clear message) and the others run.
+- **Before any payment:** messages over 1 MB (413), with a DOCTYPE, without a namespace, or whose namespace (plus `fpmlVersion` for FpML) has no loaded set (422, listing `GET /agents/xml-validate/schemas`) open no job.
+- **Privacy:** the message is validated in memory when the job opens and never kept. The job log holds its SHA-256, size, namespace and message type plus a random reference; the outcome waits in memory until the work signs it (at once; a restart in between loses it and the buyer opens a new job). Error text keeps element and type names; the message's values are redacted.
+- **Result:** a signed `XmlMessageValidated` record: `valid`, `messageSha256`, `bytes`, `namespace`, `messageType`, `schemaSet.manifestSha256` (the schema set identity), set id, entry and its SHA-256, up to 100 errors `{line, column, kind, message}` (libxml2 gives columns for parser errors only), `validator`, `messageStored: false`. `verify.mjs result.json <payout> --message msg.xml` checks the signature and that your copy is the message validated.
+- **Tests:** `src/test/xml-validate.test.ts` (rules under Node, a self-made schema) and `deno test --config deno.json --allow-read --allow-write --allow-env packages/cappz-edge-node/agents/xml_validate_test.ts` (routes).
 
 ## A wallet vouches for the signer, not the certificate (15.44.0)
 
@@ -159,7 +173,7 @@ Lay out the files in the node folder that already holds `run.ps1`, `node.env` an
 <node folder>\agents\data\                 jobs, results, logs (created on start)
 ```
 
-1. Cache the server once: `deno cache --config sdk-<commit>\deno.json sdk-<commit>\packages\cappz-edge-node\agents\server.ts` (the launcher runs with `--cached-only`).
+1. Cache the server once: `deno cache --config sdk-<commit>\deno.json sdk-<commit>\packages\cappz-edge-node\agents\server.ts` (the launcher runs with `--cached-only`). 16.7.0: this also installs `xmllint-wasm` (and its `xmllint.wasm`) into `sdk-<commit>\node_modules`, which the agents read at run time.
 2. Add two Startup shortcuts, one per instance:
    `powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "<node folder>\agents\run-agents.ps1"` and the same with `-EnvFile agents-testnet.env -Name testnet`.
 3. Publish both through the node's TLS proxy. With Caddy:
@@ -168,14 +182,17 @@ Lay out the files in the node folder that already holds `run.ps1`, `node.env` an
 handle /agents* {
 	reverse_proxy 127.0.0.1:41460
 }
+handle /.well-known/agent-card.json {
+	reverse_proxy 127.0.0.1:41460
+}
 handle_path /testnet/* {
 	reverse_proxy 127.0.0.1:41461
 }
 ```
 
-`handle_path` strips `/testnet`, so the testnet instance sees `/agents/…` like the mainnet one.
+`handle_path` strips `/testnet`, so the testnet instance sees `/agents/…` like the mainnet one. The `/.well-known/agent-card.json` line (16.7.0) serves the mainnet instance's signed A2A card at the site root; the testnet card is at `/testnet/.well-known/agent-card.json` through the existing `handle_path`.
 
-Settings (env file): `CAPPZ_AGENT_PAYTO` (public payout address, required; it must be activated on that network), `CAPPZ_AGENT_NETWORK`, `CAPPZ_AGENT_PORT`, `CAPPZ_AGENT_PUBLIC_BASE`, `CAPPZ_AGENT_PEER_BASE`, `CAPPZ_AGENT_DATA` (required, one folder per network), `CAPPZ_TIMESTAMP_PRICE_XRP`, `CAPPZ_WEBHOOK_PRICE_XRP`, `CAPPZ_WEBHOOK_DAYS`. Docs templates are re-read on every request, so wording changes need no restart. Settings changes need the launcher restarted.
+Settings (env file): `CAPPZ_AGENT_PAYTO` (public payout address, required; it must be activated on that network), `CAPPZ_AGENT_NETWORK`, `CAPPZ_AGENT_PORT`, `CAPPZ_AGENT_PUBLIC_BASE`, `CAPPZ_AGENT_PEER_BASE`, `CAPPZ_AGENT_DATA` (required, one folder per network), `CAPPZ_TIMESTAMP_PRICE_XRP`, `CAPPZ_WEBHOOK_PRICE_XRP`, `CAPPZ_WEBHOOK_DAYS`, `CAPPZ_XSD_DIR`, `CAPPZ_XML_VALIDATE_PRICE_XRP`. Docs templates are re-read on every request, so wording changes need no restart. Settings changes need the launcher restarted.
 
 ## Limits and behaviour
 

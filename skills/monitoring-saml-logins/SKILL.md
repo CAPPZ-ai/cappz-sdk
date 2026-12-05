@@ -1,6 +1,6 @@
 ---
 name: monitoring-saml-logins
-description: Sets up and runs ongoing detection for SAML single sign-on abuse with CAPPZ — scheduled reconciliation of SaaS login logs against identity-provider issuance (orphan and replayed logins, gaps reported as gaps), tamper-evident sealed issuance, and SAML Guard alerts (responses the SP accepted that the guard refused, cross-tenant attempts) — and responds when one fires: contain, scope, root cause, record with report hashes. Use when asked to monitor SSO or SAML logins, detect forged or replayed SAML sessions, schedule checks after a SAML incident, investigate a SAML Guard or reconciliation alert, or prove which logins an IdP actually issued.
+description: Sets up and runs ongoing detection for SAML single sign-on abuse with CAPPZ — scheduled reconciliation of SaaS login logs against identity-provider issuance (orphan and replayed logins, gaps reported as gaps), tamper-evident sealed issuance, and SAML Guard alerts (responses the SP accepted that the guard refused, cross-tenant attempts) — and responds when one fires: contain, scope, root cause, record with report hashes. Use when asked to monitor SSO or SAML logins, detect forged or replayed SAML sessions, schedule checks after a SAML incident, investigate a SAML Guard or reconciliation alert, or prove which logins an IdP actually issued. For an independent signed report an auditor, insurer or incident responder can cite, it uses the CAPPZ SAML login reconciliation (2 XRP), with identities hashed on the person's computer.
 ---
 
 # Monitoring SAML logins
@@ -25,6 +25,20 @@ Prevention fails quietly. A SaaS that accepts a forged assertion still writes "s
    - A real `orphan` in a "clean" week is a finding. Treat it as an incident.
 4. **Schedule it.** `saml-wizard monitor` prints systemd timers and cron lines. The reconcile command exits 1 on findings and 2 on gaps only. Page on 1, and open a ticket on 2.
 5. **Tamper evidence (recommended).** On the edge node, `saml-reconcile.ts seal --issued <today's IdP export>` as each export arrives, then reconcile with `--sealed`. Someone who can forge logins may also edit IdP logs, and a sealed, chained batch shows the edit.
+
+## A signed, independent report (paid)
+
+When the result has to convince someone else (an auditor, an insurer, a customer, an incident record), run the same reconciliation through CAPPZ:
+
+```
+cappz-market saml-reconcile --issued okta:system-log.json --logins csv:saas-audit.csv --logins-map saas-map.json [--apps apps.json] [--aliases aliases.json]
+```
+
+- **Privacy.** Every subject, assertion ID, session ID and IP is hashed on this computer under a random salt that never leaves it. The service refuses clear identifiers, and it keeps neither the logs nor the hashes, only their digests and counts.
+- **Output.** A report signed with the published CAPPZ key: counts, findings, severity, hypotheses (each marked strong or possible), clusters (one IP behind several users is the strongest sign), and ordered actions. The command checks the signature, then writes a revealed copy with real names next to it. The reveal key is in `~/.cappz/market/saml/`, mode 0600.
+- **Sharing.** Share the signed report (hashes only). Keep the reveal key and the revealed copy with the incident owner.
+- **Cost.** 2 XRP per run, from the wallet, paid on completion. Run a test on testnet first (`--network testnet`).
+- **Size.** One run takes up to 12,000 records per side (about a day for a few hundred users). A longer period is cut into time batches, each its own run and signed report: the tool refuses with the count and the cost, and `--split <n>` agrees to pay for up to n runs. Batches carry the whole export's coverage, its applications and the assertions already used, so the counts equal one run's. The one exception: without assertion IDs, a login just after a cut (within the matching window) may share an issuance with one before it and count as matched; the result lists the cut times. The free local tool has no size limit.
 
 ## Set up Guard alerts
 

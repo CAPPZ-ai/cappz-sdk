@@ -194,7 +194,7 @@ add('beacon listener', on('tcp') && Boolean(key), () => listenBeacons(powAddress
     .finally(() => dialing.delete(hint.powAddress));
 }));
 add('ws bridge', on('ws') && Boolean(key), () => serveBrowserBridge(wsPort, hello, onSession('ws-bridge'), sessionOpts));
-add('relay', on('relay'), () => serveRelay(relayPort, powAddress, dataDir, () => endpointRecord, tls));
+add('relay', on('relay'), () => serveRelay(relayPort, powAddress, dataDir, () => endpointRecord, tls, key));
 add('verify', on('verify'), () => serveVerifyGateway(verifyPort, dataDir));
 add('legacy', on('legacy') || on('ftps'), () => serveLegacy({
   port: legacyPort, dataDir, nodeAddress: powAddress, key, bodies: store, verify: verifyGatewayFor(dataDir),

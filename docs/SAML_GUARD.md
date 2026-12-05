@@ -52,6 +52,8 @@ The exit code is 0 for clean, 1 for findings and 2 for gaps only. The report is 
 
 **Check the readers once.** The Okta and Entra readers follow the vendors' documented export fields. Check them against one real export: a field named differently in your tenant drops rows from the issuance side, and those logins then show as `unmapped-app`, never as clean.
 
+**A signed report for someone else.** `cappz-market saml-reconcile --issued okta:… --logins csv:… --logins-map …` runs the same matching on the CAPPZ check service and returns a report signed with the published CAPPZ key: severity, clusters (one IP behind several users), hypotheses and ordered actions (2 XRP). Every subject, assertion ID, session ID and IP is hashed on your computer first, under a salt that never leaves it. The service refuses clear identifiers and keeps no records. Your copy shows real names through the local reveal key. One run takes up to 12,000 records per side (10 MB). For a longer period, `--split <n>` cuts it into time batches, each one run at 2 XRP with its own signed report, and merges the counts on your computer. Skill: [monitoring-saml-logins](../skills/monitoring-saml-logins/SKILL.md).
+
 **SaaS providers:** put the SAML assertion ID (and the IdP's issuer) in your customers' login audit log export. Customers can then reconcile exactly, by ID, in minutes.
 
 ---

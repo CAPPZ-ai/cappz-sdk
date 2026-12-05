@@ -18,6 +18,7 @@
  *   #     through the host (the rest stays nginx → php-fpm) and watch the evidence
  *   deno run -A packages/cappz-edge-node/tools/php-port.ts nginx > /etc/nginx/cappz-routes.conf && nginx -s reload
  *   deno run -A packages/cappz-edge-node/tools/php-port.ts status
+ *   deno run -A packages/cappz-edge-node/tools/php-port.ts reports --out reports.json   # every route's report, for cappz-market legacy-review --routes
  *
  *   # 4 · an operator key (once), then cut over when the gate passes; roll back any time
  *   deno run -A packages/cappz-edge-node/tools/php-port.ts operator --out operator.json --data ./node-data
@@ -110,6 +111,12 @@ if (cmd === 'serve') {
 } else if (cmd === 'nginx') {
   // Only ported routes go through the route host; write this to the include and reload nginx.
   Deno.stdout.writeSync(new TextEncoder().encode(await (await fetch(`${control}/cappz/routes/nginx`)).text()));
+} else if (cmd === 'reports') {
+  // 16.7.0: every route's hashed report in one file, for cappz-market legacy-review --routes reports.json.
+  const rows = await (await fetch(`${control}/cappz/routes`)).json() as Array<{ route: string }>;
+  const reports = await Promise.all(rows.map(async (r) => (await fetch(`${control}/cappz/routes/report?route=${encodeURIComponent(r.route)}`)).json()));
+  const out = flag('out');
+  if (out) { await Deno.writeTextFile(out, JSON.stringify(reports, null, 2)); console.log(`${reports.length} route report(s) → ${out}`); } else console.log(JSON.stringify(reports, null, 2));
 } else if (cmd === 'report') {
   console.log(JSON.stringify(await (await fetch(`${control}/cappz/routes/report?route=${encodeURIComponent(flag('route') ?? '')}`)).json(), null, 2));
 } else if (cmd === 'cutover' || cmd === 'rollback') {

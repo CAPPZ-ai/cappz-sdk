@@ -46,6 +46,16 @@ Generated from the tool's command table (packages/cappz-market/commands.ts). Eve
 - [constraints-draft](#constraints-draft)
 - [constraints-review](#constraints-review)
 - [constraints-triage](#constraints-triage)
+- [saml-reconcile](#saml-reconcile)
+- [legacy-review](#legacy-review)
+- [watch](#watch)
+- [deadman-trustee-key](#deadman-trustee-key)
+- [deadman-create](#deadman-create)
+- [deadman-checkin](#deadman-checkin)
+- [deadman-status](#deadman-status)
+- [deadman-renew](#deadman-renew)
+- [deadman-revoke-handover](#deadman-revoke-handover)
+- [deadman-claim](#deadman-claim)
 - [hire](#hire)
 - [discover](#discover)
 - [tokenize](#tokenize)
@@ -626,6 +636,161 @@ Triage a constraint reconciliation report: severity, what the pattern most likel
 | `--report` | string | yes | The report.json written by constraint-reconcile --out. |
 
 MCP tool: `market_constraints-triage`.
+
+## saml-reconcile
+
+`cappz-market saml-reconcile` — **moves money** (mainnet needs `--yes`)
+
+Did anyone log in to your SaaS with a SAML assertion your identity provider never issued? Reads your IdP sign-in export and the SaaS SSO login export, hashes every user, assertion, session and IP on this computer, and gets a signed report from CAPPZ: orphan (never issued), reused (replayed) and coverage gaps, with severity and ordered actions; the findings are shown with real names here only. Costs 2 XRP from your wallet. The free local tool (edge node tools/saml-reconcile.ts) gives the same matching without the signed report.
+
+| Option | Type | Required | What it is |
+|---|---|---|---|
+| `--issued` | string | yes | IdP export as kind:file — okta:system-log.json, entra:signins.json, or csv:/json: with --issued-map. |
+| `--issued-map` | string |  | Field map JSON for a csv/json IdP export: {"at","subject","app","assertionId"?,"where"?}. |
+| `--logins` | string | yes | SaaS login export as csv:file or json:file. |
+| `--logins-map` | string | yes | Field map JSON for the SaaS export: {"at","subject","app" or {"constant"},"where"?,"assertionId"?,"sessionId"?,"ip"?}. |
+| `--apps` | string |  | JSON file mapping both sides' application names to one id. |
+| `--aliases` | string |  | JSON file mapping SaaS user ids to IdP subjects (applied before hashing). |
+| `--window-min` | number |  | Minutes before a login its assertion may have been issued (default 5). |
+| `--split` | number |  | Most batches you agree to pay for when the period is over one run's limit (12,000 records per side); each batch is its own job at the listed price. Default 1: a larger period is refused with the count and cost, nothing charged. |
+
+MCP tool: `market_saml-reconcile`.
+
+## legacy-review
+
+`cappz-market legacy-review` — **moves money** (mainnet needs `--yes`)
+
+Moving off PHP or a legacy signature check: send the evidence your tools produced and get a signed next step — retire or cut over now (exact command), fix (differences grouped, with the compare rule for a harmless one), or keep shadowing with an ETA; for a php-port inventory (no source code), an ordered porting plan by wave. Costs 1 XRP from your wallet.
+
+| Option | Type | Required | What it is |
+|---|---|---|---|
+| `--verifier` | string |  | A KeyZ Gate shadow report JSON (compare-verifiers, or GET /cappz/verify/shadow from the node). |
+| `--routes` | string |  | Route shadow report(s): a JSON array, or one report (php-port.ts reports --out reports.json). |
+| `--inventory` | string |  | The inventory.json written by php-port.ts inventory (routes, tables, cron — no code is sent). |
+
+MCP tool: `market_legacy-review`.
+
+## watch
+
+`cappz-market watch`
+
+Tell you (or your agent) when something on the market waits on you: a deal step that is your turn, or a bid on your request. Runs on your own computer or node; prints new items, can POST them to your own webhook, and exits 1 when anything waits — for cron or a node timer. Free.
+
+| Option | Type | Required | What it is |
+|---|---|---|---|
+| `--once` | boolean |  | Look once and exit (the default unless --interval is given). |
+| `--interval` | number |  | Keep watching, looking every this many minutes (at least 1); prints each new item as a line. |
+| `--webhook` | string |  | Your own https URL: each new item is POSTed there as JSON (for example an edge-node webhook agent). |
+| `--all` | boolean |  | Report every waiting item, not only the ones new since the last look. |
+
+MCP tool: `market_watch`.
+
+## deadman-trustee-key
+
+`cappz-market deadman-trustee-key`
+
+Your encryption key, to give to someone who names you as a trustee of their dead-man switch. Only this computer can open what is sealed to it (post-quantum hybrid). Free.
+
+MCP tool: `market_deadman-trustee-key`.
+
+## deadman-create
+
+`cappz-market deadman-create` — **moves money** (mainnet needs `--yes`)
+
+Set up a dead-man switch watched by an edge node on the XRP Ledger: if you stop checking in (a transaction from your own wallet tagged with your PIN), your trustees receive what you left — a file only k of them together can open, and optionally XRP escrowed to a beneficiary. The node never sees the file or the key. PINs come from CAPPZ_DEADMAN_PIN (and optional CAPPZ_DEADMAN_DURESS_PIN), never from arguments. Costs the node's price per 30 days, paid up front.
+
+| Option | Type | Required | What it is |
+|---|---|---|---|
+| `--node` | string | yes | The node's agents URL, e.g. https://silwa.duckdns.org/agents. |
+| `--trustees` | string | yes | JSON file: [{"id":"sam","label":"Sam (brother)","encryptionKey":"<from their cappz-market deadman-trustee-key>","notify":["https://ntfy.sh/<their topic>"],"email":["sam@example.com"]}], 1–10. Keys must be quantum-safe (P-256 + ML-KEM-768). An heir with no wallet: {"id":"ana","code":true} instead of encryptionKey; their inheritance code is printed once. |
+| `--heir` | string |  | Inheritance: an XRPL account that takes control of yours on release (a SetRegularKey signed now on a reserved Ticket, sealed to the node, submitted only on release). Revoke with deadman-revoke-handover. |
+| `--email` | string |  | Your email(s) for warnings, comma-separated; sealed so only the node opens them (needs a node with email set up). Alerts never carry a key or the file. |
+| `--threshold` | number |  | How many trustees must combine shares to open the file (default: a majority). |
+| `--check-in-days` | number |  | Days between check-ins (default 30). |
+| `--grace-days` | number |  | Days after a missed deadline before the release (default 7). |
+| `--warn-days` | number |  | Days before the deadline the warning goes out (default 5). |
+| `--periods` | number |  | Periods of 30 days to pay now (1–12, default 3). |
+| `--notify` | string |  | Your own https webhooks or ntfy topic URLs for warnings (comma-separated). Never told about duress. |
+| `--content` | string |  | The file your trustees receive (encrypted here; up to the node's limit). |
+| `--message` | string |  | A short note shown to trustees with the release (public once released). |
+| `--duress` | string |  | With CAPPZ_DEADMAN_DURESS_PIN set: alert (default) or alert-and-release. |
+| `--escrow-to` | string |  | Optional beneficiary r-address: XRP escrowed now, released to them only on trigger. |
+| `--escrow-xrp` | number |  | XRP to escrow for the beneficiary. |
+| `--escrow-cancel-days` | number |  | After this many days you can take the escrow back (default 365; renew it by making a new one). |
+
+MCP tool: `market_deadman-create`.
+
+## deadman-checkin
+
+`cappz-market deadman-checkin` — **moves money** (mainnet needs `--yes`)
+
+Check in to your dead-man switch (or cancel it with --cancel): one transaction from your own wallet, tagged with the PIN in CAPPZ_DEADMAN_PIN. Arms the switch first if it was not armed. Costs only the ledger fee.
+
+| Option | Type | Required | What it is |
+|---|---|---|---|
+| `--switch` | string | yes | The switch id (dms-…). |
+| `--cancel` | boolean |  | Cancel the switch for good (nothing will be released). |
+
+MCP tool: `market_deadman-checkin`.
+
+## deadman-status
+
+`cappz-market deadman-status`
+
+The public state of a dead-man switch: armed, warning, grace, triggered, cancelled or lapsed; the deadline, the last check-in on the ledger, paid until, and the node's signed records. Free.
+
+| Option | Type | Required | What it is |
+|---|---|---|---|
+| `--switch` | string | yes | The switch id (dms-…). |
+| `--node` | string |  | The node's agents URL (not needed for a switch made on this computer). |
+
+MCP tool: `market_deadman-status`.
+
+## deadman-renew
+
+`cappz-market deadman-renew` — **moves money** (mainnet needs `--yes`)
+
+Pay more periods (30 days each) for a dead-man switch. Anyone may pay, e.g. a trustee. A switch unpaid for 30 days after its paid time stops for good.
+
+| Option | Type | Required | What it is |
+|---|---|---|---|
+| `--switch` | string | yes | The switch id (dms-…). |
+| `--node` | string |  | The node's agents URL (not needed for a switch made on this computer). |
+| `--periods` | number |  | 1–12 (default 3). |
+
+MCP tool: `market_deadman-renew`.
+
+## deadman-revoke-handover
+
+`cappz-market deadman-revoke-handover`
+
+Cancel the inheritance handover of a dead-man switch: uses its reserved Ticket for a no-op, so the signed handover can never apply. The switch itself stays armed. Costs the ledger fee.
+
+| Option | Type | Required | What it is |
+|---|---|---|---|
+| `--switch` | string | yes | The switch id. |
+
+MCP tool: `market_deadman-revoke-handover`.
+
+## deadman-claim
+
+`cappz-market deadman-claim`
+
+For a trustee, after a dead-man switch has released: open your share with your key, pass it sealed to a co-trustee (--for), or combine enough shares (--shares) to open the file; --finish submits the released XRP escrows to their beneficiary. Free (escrow finish: the ledger fee).
+
+| Option | Type | Required | What it is |
+|---|---|---|---|
+| `--node` | string | yes | The node's agents URL the owner gave you. |
+| `--switch` | string | yes | The switch id (dms-…). |
+| `--trustee` | string | yes | Your trustee id in the switch. |
+| `--key` | string |  | Your encryption key pair JSON (default: this computer's box-key.json). |
+| `--code` | string |  | Your inheritance code, if you were given one instead of a key (or set CAPPZ_DEADMAN_HEIR_CODE). |
+| `--shares` | string |  | Sealed share files co-trustees sent you (comma-separated). |
+| `--for` | string |  | A co-trustee's encryption key: write your share sealed to them, to send them. |
+| `--out` | string |  | Folder for the file (default ./cappz-deadman). |
+| `--finish` | boolean |  | Submit EscrowFinish for each released escrow from your wallet (the XRP goes to the beneficiary). |
+
+MCP tool: `market_deadman-claim`.
 
 ## hire
 

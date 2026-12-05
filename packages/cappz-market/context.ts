@@ -72,6 +72,9 @@ export interface Discovery {
     envelopeDrafter?: { url: string; path: string; priceXrp: number; networks: string[] };
     shadowReviewer?: { url: string; path: string; priceXrp: number; networks: string[] };
     incidentTriage?: { url: string; path: string; priceXrp: number; networks: string[] };
+    /** v16-07-00 rules-only agents: SAML login reconciliation (hashed records) and legacy retirement reviews. */
+    samlReconcile?: { url: string; path: string; publicKey: string; priceXrp: number; networks: string[] };
+    legacyReviewer?: { url: string; path: string; publicKey: string; priceXrp: number; networks: string[] };
   };
 }
 

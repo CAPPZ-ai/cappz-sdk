@@ -36,6 +36,8 @@
 import { canonicalJson, sha256HexOf } from './canonical.ts';
 import { signCanonical, verifyCanonical, type SigningKey } from '../sync/helloSignature.ts';
 
+const norm = (s: string) => s.trim().toLowerCase();
+
 export interface IssuedAssertion { at: number; subject: string; app: string; assertionId?: string; source: string }
 export interface SpLogin { at: number; subject: string; app: string; assertionId?: string; sessionId?: string; ip?: string; source: string }
 
@@ -55,7 +57,19 @@ export interface ReconcileOptions {
   aliases?: Record<string, string>;
   /** Most finding rows kept in the report (counts are always complete). Default 1000. */
   maxRows?: number;
+  /**
+   * When this run is one time batch of a longer period (cappz-market saml-reconcile --split): the time
+   * range the whole IdP export covers (else the batch's own issuances bound coverage), every application
+   * that export has issuances for (else an app quiet in this batch would read as unmapped), and the
+   * assertions an earlier batch already saw start a session (a replay across a cut stays a replay).
+   */
+  coverage?: { fromMs: number; toMs: number };
+  knownApps?: string[];
+  alreadyUsed?: Array<{ app: string; assertionId: string }>;
 }
+
+/** The application id both sides are compared under: the apps map, else the lowercased name. */
+export const appIdOf = (name: string, apps?: Record<string, string>) => { const k = norm(name); return apps?.[name] ?? apps?.[k] ?? k; };
 
 export interface ReconcileReport {
   period: { issuedFrom?: string; issuedTo?: string; loginsFrom?: string; loginsTo?: string };
@@ -68,7 +82,6 @@ export interface ReconcileReport {
   reportHash: string;
 }
 
-const norm = (s: string) => s.trim().toLowerCase();
 const zero = (): Record<LoginState, number> => ({ matched: 0, orphan: 0, reused: 0, 'unmapped-app': 0, 'outside-coverage': 0 });
 
 export async function reconcileSamlLogins(issuedIn: readonly IssuedAssertion[], loginsIn: readonly SpLogin[], o: ReconcileOptions = {}): Promise<ReconcileReport> {
@@ -77,17 +90,17 @@ export async function reconcileSamlLogins(issuedIn: readonly IssuedAssertion[], 
   const oneToOne = o.oneToOne ?? true;
   const dedupe = o.dedupeMs ?? 10_000;
   const maxRows = o.maxRows ?? 1000;
-  const app = (s: string) => { const k = norm(s); return o.apps?.[s] ?? o.apps?.[k] ?? k; };
+  const app = (s: string) => appIdOf(s, o.apps);
   const subj = (s: string) => { const k = norm(s); return o.aliases?.[k] ?? k; };
   const issued = issuedIn.filter((x) => Number.isFinite(x.at)).map((x) => ({ ...x, subject: subj(x.subject), app: app(x.app), used: false })).sort((a, b) => a.at - b.at);
   const logins = loginsIn.filter((x) => Number.isFinite(x.at)).map((x) => ({ ...x, subject: subj(x.subject), app: app(x.app) })).sort((a, b) => a.at - b.at);
 
-  const issuedFrom = issued[0]?.at; const issuedTo = issued[issued.length - 1]?.at;
-  const appsIssued = new Set(issued.map((x) => x.app));
+  const issuedFrom = o.coverage ? o.coverage.fromMs : issued[0]?.at; const issuedTo = o.coverage ? o.coverage.toMs : issued[issued.length - 1]?.at;
+  const appsIssued = new Set([...issued.map((x) => x.app), ...(o.knownApps ?? []).map(app)]);
   const byKey = new Map<string, typeof issued>();
   for (const x of issued) { const k = `${x.subject}|${x.app}`; (byKey.get(k) ?? byKey.set(k, []).get(k)!).push(x); }
   const byAssertion = new Map(issued.filter((x) => x.assertionId).map((x) => [`${x.app}|${x.assertionId}`, x]));
-  const usedAssertions = new Set<string>();
+  const usedAssertions = new Set<string>((o.alreadyUsed ?? []).map((u) => `${app(u.app)}|${u.assertionId}`));
 
   const counts = zero(); const byApp: Record<string, Record<LoginState, number>> = {}; const findings: ReconcileReport['findings'] = [];
   const lastLogin = new Map<string, number>();

@@ -29,6 +29,13 @@
  * channel and forgets it after the TTL. Each delivered frame is followed by
  * a `pong {cursor}` so a cut connection resumes from the last cursor; a frame
  * cut before its pong may arrive twice — endpoints dedupe by id/hash.
+ *
+ * 16.7.0 — channelStore keeps the channel logs through a restart (the edge
+ * node: one bounded file per channel under its data folder). The relay loads
+ * them before it answers (ready), keeps sequence numbers, so a copy that
+ * sends ReplicaConnectRequested again resumes from its last cursor and picks
+ * up what arrived while it was offline. Tickets are bearer secrets and are
+ * never stored: after a restart every copy asks again.
  */
 
 import { FrameDecoder, decodeJsonFrame, encodeFrame, encodeJsonFrame, type WireFrame } from '../frameCodec.ts';
@@ -133,19 +140,38 @@ export interface RelayPolicy {
   publicUrl?: string;
   /** v15-05-00 — this node's own endpoint record, returned in every offer (the source answering for itself). */
   endpointRecord?: EndpointRecord | (() => EndpointRecord | null | undefined);
+  /** 16.7.0 — keeps channel logs through restarts; absent = in memory only. */
+  channelStore?: RelayChannelStore;
   /** Every decision and tunnel lifecycle record goes here (edge node: signed TX log). */
   record?: (event: A2ASyncEvent) => void | Promise<void>;
   now?: () => number;
 }
 
 interface Ticket { copyId: string; walletAddress: string; channelId: string; expiresAt: number; requestId: string; opened: boolean }
-interface Entry { seq: number; from: string; bytes: Uint8Array }
+export interface RelayChannelEntry { seq: number; from: string; bytes: Uint8Array }
+type Entry = RelayChannelEntry;
+
+/** A channel log as stored: entries already trimmed to the relay's bound. */
+export interface PersistedChannel { channelId: string; seq: number; touchedAt: number; entries: Entry[] }
+
+/**
+ * Where channel logs survive a restart. append gets the new entries and the
+ * lowest sequence still kept (floor), so the store can drop what the relay
+ * dropped; drop forgets a channel the relay swept after its TTL.
+ */
+export interface RelayChannelStore {
+  load(): Promise<PersistedChannel[]> | PersistedChannel[];
+  append(channelId: string, entries: Entry[], floor: number, touchedAt: number): Promise<void> | void;
+  drop(channelId: string): Promise<void> | void;
+}
 interface ChannelLog { seq: number; entries: Entry[]; waiters: Set<() => void>; touchedAt: number }
 
 export interface RelayStats { channels: number; tickets: number; frames: number; bytesIn: number; bytesOut: number; streams: number; polls: number }
 
 export interface HttpsRelay {
   handle(req: Request): Promise<Response>;
+  /** Resolves once stored channel logs are loaded (immediately without a channelStore). */
+  ready: Promise<void>;
   /** Carry a socket connection (wss or webtransport); resolves when it ends. */
   attach(duplex: ByteDuplex, rung: SocketRung): Promise<void>;
   stats(): RelayStats;
@@ -183,6 +209,19 @@ export function createHttpsRelay(policy: RelayPolicy): HttpsRelay {
   const channels = new Map<string, ChannelLog>();
   const timers = new Set<ReturnType<typeof setTimeout>>();
   const stats: RelayStats = { channels: 0, tickets: 0, frames: 0, bytesIn: 0, bytesOut: 0, streams: 0, polls: 0 };
+  const store = policy.channelStore;
+  const ready: Promise<void> = (async () => {
+    if (!store) return;
+    let rows: PersistedChannel[] = [];
+    try { rows = await store.load(); } catch { rows = []; } // an unreadable store starts empty, never wedges the relay
+    const t = now();
+    for (const r of rows) {
+      if (t - r.touchedAt > channelTtl) { try { await store.drop(r.channelId); } catch { /* best effort */ } continue; }
+      const entries = r.entries.filter((e) => e.seq <= r.seq).slice(-maxFrames);
+      channels.set(r.channelId, { seq: Math.max(r.seq, entries.at(-1)?.seq ?? 0), entries, waiters: new Set(), touchedAt: r.touchedAt });
+    }
+    stats.channels = channels.size;
+  })();
 
   const cors: Record<string, string> = {
     'Access-Control-Allow-Origin': policy.allowOrigin ?? '*',
@@ -210,7 +249,12 @@ export function createHttpsRelay(policy: RelayPolicy): HttpsRelay {
   const sweep = () => {
     const t = now();
     for (const [k, v] of tickets) if (v.expiresAt <= t) tickets.delete(k);
-    for (const [k, v] of channels) if (t - v.touchedAt > channelTtl && v.waiters.size === 0) channels.delete(k);
+    for (const [k, v] of channels) {
+      if (t - v.touchedAt > channelTtl && v.waiters.size === 0) {
+        channels.delete(k);
+        if (store) Promise.resolve().then(() => store.drop(k)).catch(() => { /* best effort */ });
+      }
+    }
     stats.channels = channels.size; stats.tickets = tickets.size;
   };
   const bearer = (req: Request) => /^Bearer\s+(\S+)$/i.exec(req.headers.get('authorization') ?? '')?.[1] ?? '';
@@ -356,14 +400,21 @@ export function createHttpsRelay(policy: RelayPolicy): HttpsRelay {
   /** Append a copy's frames to its channel and wake every waiting reader. */
   async function appendFrames(t: Ticket, frames: WireFrame[]): Promise<ChannelLog> {
     const log = channel(t.channelId);
+    const added: Entry[] = [];
     for (const f of frames) {
       if (f.command === 'ping' || f.command === 'pong' || f.command === 'auth' || f.command === 'bye') continue; // carrier control stays off the channel
       const raw = await encodeFrame(f.command, f.payload);
-      log.entries.push({ seq: ++log.seq, from: t.copyId, bytes: raw });
+      const entry = { seq: ++log.seq, from: t.copyId, bytes: raw };
+      log.entries.push(entry);
+      added.push(entry);
       stats.frames++;
       stats.bytesIn += raw.length;
     }
     if (log.entries.length > maxFrames) log.entries.splice(0, log.entries.length - maxFrames);
+    // Stored before readers wake, so what a copy was told is on the channel survives a restart.
+    if (store && added.length) {
+      try { await store.append(t.channelId, added, log.entries[0]?.seq ?? log.seq, log.touchedAt); } catch { /* a full disk never wedges the pipe */ }
+    }
     for (const w of [...log.waiters]) w();
     return log;
   }
@@ -431,6 +482,7 @@ export function createHttpsRelay(policy: RelayPolicy): HttpsRelay {
       const first = await Promise.race([next(), new Promise<null>((r) => { const tm = setTimeout(() => r(null), 10_000); timers.add(tm); })]);
       if (!first || first.command !== 'auth') { await send(await encodeJsonFrame('bye', { reason: 'expected auth as first frame' })).catch(() => {}); return; }
       const auth = decodeJsonFrame<{ ticket?: string; cursor?: number }>(first);
+      await ready;
       sweep();
       const t = tickets.get(String(auth.ticket ?? ''));
       if (!t) { await send(await encodeJsonFrame('bye', { reason: 'unknown or expired ticket — send ReplicaConnectRequested again' })).catch(() => {}); return; }
@@ -471,6 +523,7 @@ export function createHttpsRelay(policy: RelayPolicy): HttpsRelay {
   }
 
   async function handle(req: Request): Promise<Response> {
+    await ready;
     const url = new URL(req.url);
     const path = url.pathname.replace(/\/+$/, '').split('/').pop() ?? '';
     if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
@@ -494,6 +547,7 @@ export function createHttpsRelay(policy: RelayPolicy): HttpsRelay {
 
   return {
     handle,
+    ready,
     attach,
     stats: () => { sweep(); return { ...stats }; },
     close: () => {

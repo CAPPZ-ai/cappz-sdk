@@ -30,7 +30,7 @@ import { holdUntil, stageRecords } from './stageMath';
 import { hashes, signPaymentChannelClaim, verifyPaymentChannelClaim } from 'xrpl';
 import { FULL_BPS, routeRoyalty } from '../skills/royaltyRouting';
 import { milestoneAmounts } from './rules';
-import { defaultRail, type RailId } from './paymentAssets';
+import { assetLabel, defaultRail, issuedValue, unitsOfIssuedValue, type Currency, type RailId } from './paymentAssets';
 import { preparePayment } from './ledgerPayments';
 
 export const DROPS_PER_XRP = 1_000_000;
@@ -95,13 +95,13 @@ export function milestoneEscrowLegs(c: Pick<ContractTerms, 'total' | 'milestones
  * then, enforced by the ledger. Fund one stage at a time (prepareStageEscrows).
  */
 export async function prepareMilestoneEscrows(c: ContractTerms, amounts: number[], buyerAccount: string, sellerAccount: string, secrets: string[], at: string = new Date().toISOString()): Promise<PreparedEscrow[]> {
-  if (c.total.currency !== 'XRP') throw new Error('On-ledger escrow is for XRP-priced contracts; issued tokens are paid stage by stage (prepareStagePayments) and USD settles through the payment processor or by reference.');
+  if (c.total.currency !== 'XRP' && !(contractRail(c) === 'ledger-escrow' && c.tokenEscrow)) throw new Error(`On-ledger escrow is for XRP-priced contracts and token deals formed on the ledger-escrow rail; this ${assetLabel(c.total.currency)} deal settles on ${contractRail(c)} (issued tokens without issuer locking are paid stage by stage with prepareStagePayments; USD settles through the payment processor or by reference).`);
   if (secrets.length !== c.milestones.length) throw new Error('One secret per milestone.');
   if (amounts.length !== c.milestones.length) throw new Error('One amount per milestone.');
   const perMilestone = await Promise.all(c.milestones.map(async (_m, i) => {
     const condition = await conditionFor(secrets[i]);
     const cancelAt = holdUntil(at);
-    return milestoneEscrowLegs(c, i, sellerAccount).map((leg) => ({ ...leg, milestone: i, condition, tx: { TransactionType: 'EscrowCreate', Account: buyerAccount, Destination: leg.account, Amount: leg.drops, Condition: condition, CancelAfter: rippleTime(cancelAt), Memos: [buildMemo({ class: 'monetary', contractId: c.contractId, deliveryIndex: i, currency: 'XRP' })] } }));
+    return milestoneEscrowLegs(c, i, sellerAccount).map((leg) => ({ ...leg, milestone: i, condition, tx: { TransactionType: 'EscrowCreate', Account: buyerAccount, Destination: leg.account, Amount: escrowAmount(c, leg.drops), Condition: condition, CancelAfter: rippleTime(cancelAt), Memos: [buildMemo({ class: 'monetary', contractId: c.contractId, deliveryIndex: i, currency: c.total.currency })] } }));
   }));
   return perMilestone.flat();
 }
@@ -110,6 +110,38 @@ export async function prepareMilestoneEscrows(c: ContractTerms, amounts: number[
 export async function prepareStageEscrows(c: ContractTerms, milestone: number, buyerAccount: string, sellerAccount: string, secret: string, at: string = new Date().toISOString()): Promise<PreparedEscrow[]> {
   const all = await prepareMilestoneEscrows(c, milestoneAmounts(c.total.amount, c.milestones), buyerAccount, sellerAccount, c.milestones.map(() => secret), at);
   return all.filter((p) => p.milestone === milestone);
+}
+
+/** The token an escrow of this contract locks (null for XRP): the currency and issuer frozen at formation. */
+export interface EscrowToken { code: Currency; currencyHex: string; issuer: string }
+export const escrowTokenOf = (c: Pick<ContractTerms, 'total' | 'tokenEscrow'>): EscrowToken | null =>
+  (c.total.currency === 'XRP' || !c.tokenEscrow ? null : { code: c.total.currency, currencyHex: c.tokenEscrow.currencyHex, issuer: c.tokenEscrow.issuer });
+
+/** The EscrowCreate Amount for `units` of a contract's asset: drops for XRP, the frozen issued currency for a token deal. */
+export function escrowAmount(c: Pick<ContractTerms, 'total' | 'tokenEscrow'>, units: string | bigint): string | { currency: string; issuer: string; value: string } {
+  const t = escrowTokenOf(c);
+  if (!t) { if (c.total.currency !== 'XRP') throw new Error(`${assetLabel(c.total.currency)} is not escrowed on the ledger for this deal.`); return String(units); }
+  return { currency: t.currencyHex, issuer: t.issuer, value: issuedValue(BigInt(units), t.code) };
+}
+
+/**
+ * Smallest units an EscrowCreate Amount locks, in the expected asset (null when it locks something else: XRP for a
+ * token, another currency or issuer, or more precision than the asset carries). Compares by value, not spelling.
+ */
+export function escrowedUnits(amount: unknown, token: EscrowToken | null): bigint | null {
+  if (!token) return typeof amount === 'string' && /^\d+$/.test(amount) ? BigInt(amount) : null;
+  if (!amount || typeof amount !== 'object') return null;
+  const a = amount as { currency?: unknown; issuer?: unknown; value?: unknown };
+  if (typeof a.currency !== 'string' || a.currency.toUpperCase() !== token.currencyHex.toUpperCase()) return null;
+  if (a.issuer !== token.issuer || typeof a.value !== 'string') return null;
+  return unitsOfIssuedValue(a.value, token.code);
+}
+
+/** The TransferRate the ledger locked into the Escrow object an EscrowCreate made (null when the metadata shows none: parity). */
+export function lockedTransferRate(lt: LedgerTx): number | null {
+  const nodes = (lt.meta?.AffectedNodes as Array<Record<string, Record<string, unknown>>> | undefined) ?? [];
+  for (const n of nodes) { const x = n.CreatedNode; if (x && x.LedgerEntryType === 'Escrow') { const r = (x.NewFields as Record<string, unknown> | undefined)?.TransferRate; return typeof r === 'number' ? r : null; } }
+  return null;
 }
 
 /** CancelAfter of an EscrowCreate as an ISO time (null when absent). */
@@ -126,7 +158,7 @@ export function prepareEscrowFinish(submitter: string, owner: string, offerSeque
 const memoFor = (lt: LedgerTx) => lt.memos.filter((m) => m.type === 'cappz-marketplace-monetary').map((m) => { try { return JSON.parse(m.data) as { contractId?: string; deliveryIndex?: number }; } catch { return {}; } });
 
 /** What must be true of a validated EscrowCreate for it to fund milestone `milestone` of contract `c`. Returns problems (empty = ok). */
-export function checkEscrowCreate(lt: LedgerTx, expect: { network: XrplNetwork; contractId: string; milestone: number; buyerAccount: string; sellerAccount: string; drops: string; condition?: string }): string[] {
+export function checkEscrowCreate(lt: LedgerTx, expect: { network: XrplNetwork; contractId: string; milestone: number; buyerAccount: string; sellerAccount: string; drops: string; condition?: string; /** Token deals: the frozen currency and issuer (`drops` is then the token's smallest units). */ token?: EscrowToken | null }): string[] {
   const p: string[] = [];
   if (lt.network !== expect.network) p.push(`On ${lt.network}; this marketplace settles on ${expect.network}.`);
   if (!lt.validated) p.push('Not in a validated ledger yet.');
@@ -134,7 +166,12 @@ export function checkEscrowCreate(lt: LedgerTx, expect: { network: XrplNetwork; 
   if (lt.type !== 'EscrowCreate') p.push(`It is a ${lt.type}, not an EscrowCreate.`);
   if (lt.account !== expect.buyerAccount) p.push(`Sent from ${lt.account}, not the buyer's account ${expect.buyerAccount}.`);
   if (lt.destination !== expect.sellerAccount) p.push(`Escrows to ${lt.destination}, not the seller's account ${expect.sellerAccount}.`);
-  if (String(lt.fields.Amount) !== expect.drops) p.push(`Escrows ${lt.fields.Amount} drops; the milestone needs ${expect.drops}.`);
+  const token = expect.token ?? null;
+  const got = escrowedUnits(lt.fields.Amount, token);
+  if (!token) { if (String(lt.fields.Amount) !== expect.drops) p.push(`Escrows ${typeof lt.fields.Amount === 'object' ? JSON.stringify(lt.fields.Amount) : String(lt.fields.Amount)} drops; the milestone needs ${expect.drops}.`); }
+  else if (got === null) p.push(`It does not escrow ${assetLabel(token.code)} from its issuer ${token.issuer}.`);
+  else if (got !== BigInt(expect.drops)) p.push(`Escrows ${got} units of ${assetLabel(token.code)}; the milestone needs ${expect.drops}.`);
+  if (token) { const rate = lockedTransferRate(lt); if (rate !== null && rate !== 0 && rate !== 1_000_000_000) p.push(`The ledger locked a transfer fee (TransferRate ${rate}) into the escrow, so the leg would arrive short.`); }
   if (!lt.fields.Condition) p.push('No crypto-condition: anyone could not release it safely.');
   else if (expect.condition && String(lt.fields.Condition).toUpperCase() !== expect.condition.toUpperCase()) p.push('Condition does not match the one prepared for this milestone.');
   if (!memoFor(lt).some((m) => m.contractId === expect.contractId && m.deliveryIndex === expect.milestone)) p.push('Memo does not name this contract and milestone.');

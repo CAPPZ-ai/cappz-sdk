@@ -407,7 +407,7 @@ const SUBSTRATE_DOMAIN_EVENTS: Array<{
       'SyncCapabilityAdvertised', 'SyncCapabilityWithdrawn',
       'SyncOffered', 'SyncRequested', 'SyncMatched', 'SyncOrderWithdrawn',
       'SyncRejected', 'SyncCompleted',
-      'BaseSyncPriceOffered', 'BasePriceSyncRequested', 'SyncPaymentSettled',
+      'BaseSyncPriceOffered', 'BaseSyncPriceBid', 'BasePriceSyncRequested' /* legacy name, replayed */, 'SyncPaymentSettled',
       // v15-03-00 — SyncRefund: payer requests (RemediationRequested subclass), payee reverses or declines
       'SyncRefundRequested', 'SyncPaymentReversed', 'SyncRefundDeclined',
       // v15-04-00 — dispute: payer → arbiter, arbiter rules refund (with the back-out) or uphold

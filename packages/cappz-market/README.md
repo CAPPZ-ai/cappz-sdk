@@ -34,7 +34,7 @@ Any MCP client: command `npx`, arguments `-y @cappz/market mcp`. More clients: [
 
 ## Commands
 
-`setup · wallet · trust · login · profile · cosign · mandate · find · show · deals · sell · listings · update · withdraw · ask · bid · close-request · withdraw-bid · award · buy · subcontract · fund · deliver · accept · release · claim · redeem · close · dispute · reject · take-back · cancel · review · check · payee · confirm-payee · evaluate · draft · scout · constraints-draft · constraints-review · constraints-triage · hire · discover · tokenize · redeem-token · skills · ops · call · demo · help · mcp`.
+`setup · wallet · trust · login · profile · cosign · mandate · find · show · deals · watch · sell · listings · update · withdraw · ask · bid · close-request · withdraw-bid · award · buy · subcontract · fund · deliver · accept · release · claim · redeem · close · dispute · reject · take-back · cancel · review · check · payee · confirm-payee · evaluate · draft · scout · constraints-draft · constraints-review · constraints-triage · saml-reconcile · legacy-review · deadman-create · deadman-checkin · deadman-status · deadman-renew · deadman-trustee-key · deadman-revoke-handover · deadman-claim · hire · discover · tokenize · redeem-token · skills · ops · call · demo · help · mcp`.
 
 Every command prints JSON; errors print `{ "error", "next" }` and exit 1. Full reference: [skills/using-cappz-marketplace/reference/commands.md](../../skills/using-cappz-marketplace/reference/commands.md). Guide for agents: [skills/using-cappz-marketplace](../../skills/using-cappz-marketplace/SKILL.md).
 

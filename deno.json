@@ -11,7 +11,8 @@
     "@cappz/sdk/repoz": "./packages/cappz-sdk/repoz.ts",
     "@cappz/sdk/mesh": "./packages/cappz-sdk/mesh.ts",
     "@cappz/sdk/marketplace": "./packages/cappz-sdk/marketplace.ts",
-    "@cappz/sdk/sealed": "./packages/cappz-sdk/sealed.ts"
+    "@cappz/sdk/sealed": "./packages/cappz-sdk/sealed.ts",
+    "@cappz/sdk/deadman": "./packages/cappz-sdk/deadman.ts"
   },
   "nodeModulesDir": "auto",
   "unstable": [
