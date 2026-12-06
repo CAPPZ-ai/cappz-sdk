@@ -773,10 +773,13 @@ const deadman = DEADMAN_SECRET ? await createDeadman({
 const OWN_HOSTS = [new URL(PUBLIC_BASE).hostname, ...(env('CAPPZ_AGENT_PEER_BASE') ? [new URL(env('CAPPZ_AGENT_PEER_BASE')!).hostname] : [])];
 const trialsFor = (agent: string) => (NETWORK === 'mainnet' || !TRIAL_UNTIL ? null : createTrials({ network: NETWORK, until: TRIAL_UNTIL, perCallerPerDay: TRIAL_PER_CALLER, perDay: TRIAL_PER_DAY, dir: `${DATA}/trials` }, agent));
 const watchDeps = { network: NETWORK, payTo: PAY_TO, pow: POW, publicBase: PUBLIC_BASE, nodeKeyHex: key.publicKeyHex, ownHosts: OWN_HOSTS, fileJobStore, signed, evidenceFor, verifyHow: VERIFY_HOW, json };
-const wakeup = await createWakeup({ ...watchDeps, jobDir: `${DATA}/wakeup`, price: WAKEUP_PRICE, maxDays: WAKEUP_MAX_DAYS, trials: trialsFor('wakeup') });
-const snapshot = await createSnapshot({ ...watchDeps, jobDir: `${DATA}/snapshot`, price: SNAPSHOT_PRICE, trials: trialsFor('snapshot') });
-const monitor = await createMonitor({ ...watchDeps, jobDir: `${DATA}/monitor`, pricePerDay: MONITOR_PRICE, trials: trialsFor('monitor') });
-const allTrials = [trialsFor('wakeup'), trialsFor('snapshot'), trialsFor('monitor')].filter((t) => t !== null);
+const trials = { wakeup: trialsFor('wakeup'), snapshot: trialsFor('snapshot'), monitor: trialsFor('monitor') };
+const wakeup = await createWakeup({ ...watchDeps, jobDir: `${DATA}/wakeup`, price: WAKEUP_PRICE, maxDays: WAKEUP_MAX_DAYS, trials: trials.wakeup });
+const snapshot = await createSnapshot({ ...watchDeps, jobDir: `${DATA}/snapshot`, price: SNAPSHOT_PRICE, trials: trials.snapshot });
+const monitor = await createMonitor({ ...watchDeps, jobDir: `${DATA}/monitor`, pricePerDay: MONITOR_PRICE, trials: trials.monitor });
+const allTrials = Object.values(trials).filter((t) => t !== null);
+// 16.9.1: trials a restart interrupted carry on (their input is kept beside the result); paid jobs already resume via watchLong.
+{ const resumed = (await wakeup.resumeTrials()) + (await monitor.resumeTrials()); if (resumed) console.log(`[agents] resumed ${resumed} free trial(s) interrupted by a restart`); }
 if (NETWORK !== 'mainnet') console.log(TRIAL_UNTIL ? `[agents] free testnet trials of wakeup, snapshot and monitor until ${TRIAL_UNTIL} (${TRIAL_PER_CALLER} per caller per day)` : '[agents] no free trials (set CAPPZ_TRIAL_UNTIL on the testnet instance to offer them)');
 if (!deadman) console.warn('[agents] dead-man switch off: set CAPPZ_DEADMAN_SECRET (32+ random characters, backed up) to offer it');
 if (xmlValidate.on) console.log(`[agents] xml-validate: ${xmlValidate.loaded.length} schema set(s) loaded, manifest ${xmlValidate.schemas.manifestSha256.slice(0, 16)}…`);

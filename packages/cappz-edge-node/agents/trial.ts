@@ -69,12 +69,31 @@ export function createTrials(s: TrialSettings, agent: string) {
       if (!TRIAL_ID.test(id)) return null;
       try { return JSON.parse(await Deno.readTextFile(file(id))) as T; } catch { return null; }
     },
-    /** Delete trial results older than 24 hours. */
+    /** What a trial needs to resume after a restart (its input, times and public fields); kept beside it, never served. */
+    async saveInput(id: string, value: unknown): Promise<void> { await Deno.mkdir(dir, { recursive: true }); await Deno.writeTextFile(`${dir}/${id}.input`, JSON.stringify(value)); },
+    async loadInput<T>(id: string): Promise<T | null> {
+      if (!TRIAL_ID.test(id)) return null;
+      try { return JSON.parse(await Deno.readTextFile(`${dir}/${id}.input`)) as T; } catch { return null; }
+    },
+    /** Trials not finished (state scheduled or running): the ones a restart interrupted. */
+    async unfinished(): Promise<string[]> {
+      const ids: string[] = [];
+      try {
+        for await (const e of Deno.readDir(dir)) {
+          const id = e.isFile && e.name.endsWith('.json') ? e.name.slice(0, -5) : '';
+          if (!TRIAL_ID.test(id)) continue;
+          const t = await this.load<{ state?: string }>(id);
+          if (t && (t.state === 'scheduled' || t.state === 'running')) ids.push(id);
+        }
+      } catch { /* no trials yet */ }
+      return ids;
+    },
+    /** Delete trial results, inputs and logs older than 24 hours. */
     async purge(now = Date.now()): Promise<number> {
       let n = 0;
       try {
         for await (const e of Deno.readDir(dir)) {
-          if (!e.isFile || !e.name.endsWith('.json')) continue;
+          if (!e.isFile || !e.name.startsWith('trial-')) continue;
           const st = await Deno.stat(`${dir}/${e.name}`).catch(() => null);
           if (st?.mtime && now - st.mtime.getTime() > keep) { await Deno.remove(`${dir}/${e.name}`).catch(() => {}); n++; }
         }

@@ -22,6 +22,8 @@ export const WAKEUP_MIN_EVERY = 5;
 export const WAKEUP_MAX_PAYLOAD = 4096;
 export const WAKEUP_RETRIES_MS = [30_000, 120_000, 300_000];
 export const WAKEUP_TRIAL_MAX_MINUTES = 10;
+/** A trial call due this long before a restart's resume is marked missed instead of fired late. */
+export const WAKEUP_TRIAL_LATE_MS = 30 * 60_000;
 
 export interface WakeupInput {
   url: string;
@@ -159,8 +161,37 @@ export async function createWakeup(d: WakeupDeps) {
     },
   });
 
+  type TrialBase = Record<string, unknown>;
+  /** Run one trial's call in the background (started by POST /try, or again after a restart). */
+  function startTrial(id: string, x: WakeupInput, anchor: number, base: TrialBase) {
+    const t = d.trials!; const times = wakeupSchedule(x, anchor);
+    const path = `${t.dir}/${id}.calls.jsonl`;
+    void run(id, x, anchor, path, true, async (log) => { await t.save(id, { ...base, state: 'running', ...summary(times, log), attempts: log }); })
+      .then(async (log) => { await t.save(id, { ...base, state: 'done', ...summary(times, log), attempts: log }); await Deno.remove(path).catch(() => {}); })
+      .catch((e) => console.warn(`[agents] wakeup trial ${id}: ${(e as Error).message}`));
+  }
+
+  /** After a restart: resume trials that were waiting; one more than 30 minutes overdue is marked missed, not fired late. */
+  async function resumeTrials(): Promise<number> {
+    if (!d.trials) return 0;
+    let n = 0;
+    for (const id of await d.trials.unfinished()) {
+      const s = await d.trials.loadInput<{ input: WakeupInput; anchor: number; base: TrialBase }>(id);
+      const log = await readLog(`${d.trials.dir}/${id}.calls.jsonl`);
+      const times = s ? wakeupSchedule(s.input, s.anchor) : [];
+      if (!s || (!log.length && now() - times.at(-1)! > WAKEUP_TRIAL_LATE_MS)) {
+        const old = await d.trials.load<TrialBase>(id);
+        await d.trials.save(id, { ...(s?.base ?? old ?? {}), state: 'missed', attempts: log, note: 'The node restarted while this trial waited and it was too late to call. Start another trial.' });
+        continue;
+      }
+      startTrial(id, s.input, s.anchor, s.base); n++;
+    }
+    return n;
+  }
+
   return {
     agent,
+    resumeTrials,
     howToUse: `cappz-market hire ${d.publicBase}/wakeup --input '{"url":"https://your-agent.example/wake","inMinutes":60,"everyMinutes":1440,"count":7,"payload":{"task":"follow up"}}' --max ${Number((d.price * 7).toFixed(6))} (${d.price} XRP per call, paid first). Status (free): GET ${d.publicBase}/wakeup/status/<jobId>.${d.trials && !d.trials.closed() ? ` Free trial on testnet until ${d.trials.until}: POST ${d.publicBase}/wakeup/try {"input":{"url":"https://…","inMinutes":2}}.` : ''}`,
     validate: (i: unknown) => wakeupInputProblem(i, now(), d.maxDays, d.ownHosts),
     /** GET /wakeup/status/<jobId>, POST /wakeup/try, GET /wakeup/try/<id>; null for every other path. */
@@ -187,12 +218,10 @@ export async function createWakeup(d: WakeupDeps) {
       if (closed) return d.json(d.trials.closed() ? 410 : 429, { error: closed });
       const id = newTrialId(); const x = body!.input!; const anchor = now();
       const times = wakeupSchedule(x, anchor);
-      const base = { trialId: id, trial: true, network: d.network, url: x.url, scheduledFor: new Date(times[0]).toISOString(), status: `${d.publicBase}/wakeup/try/${id}`, expires: new Date(anchor + 24 * 3_600_000).toISOString(), note: 'Free testnet trial: one call within 10 minutes, marked trial in the signed record, deleted after 24 hours. Hire the agent for real schedules.' };
+      const base: TrialBase = { trialId: id, trial: true, network: d.network, url: x.url, scheduledFor: new Date(times[0]).toISOString(), status: `${d.publicBase}/wakeup/try/${id}`, expires: new Date(anchor + 24 * 3_600_000).toISOString(), note: 'Free testnet trial: one call within 10 minutes, marked trial in the signed record, deleted after 24 hours. Hire the agent for real schedules.' };
+      await d.trials.saveInput(id, { input: x, anchor, base });
       await d.trials.save(id, { ...base, state: 'scheduled', attempts: [] });
-      const path = `${d.trials.dir}/${id}.calls.jsonl`;
-      void run(id, x, anchor, path, true, async (log) => { await d.trials!.save(id, { ...base, state: 'running', ...summary(times, log), attempts: log }); })
-        .then(async (log) => { await d.trials!.save(id, { ...base, state: 'done', ...summary(times, log), attempts: log }); await Deno.remove(path).catch(() => {}); })
-        .catch((e) => console.warn(`[agents] wakeup trial ${id}: ${(e as Error).message}`));
+      startTrial(id, x, anchor, base);
       return d.json(200, { ...base, state: 'scheduled' });
     },
   };

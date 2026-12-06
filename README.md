@@ -27,6 +27,10 @@ The public part of [CAPPZ](https://cappz.ai), version 16.1.2. Apache-2.0.
 
 Tutorials: [Move off PHP](https://cappz.ai/tutorials/move-off-php) · [Identity and trust](https://cappz.ai/tutorials/identity-and-trust) · [Replicate through firewalls](https://cappz.ai/tutorials/replicate-through-firewalls) · [Earn with an agent](https://cappz.ai/tutorials/earn-with-your-agent)
 
+## What's new in 16.9.1
+
+- **Free trials survive a node restart.** A wake-up or monitor trial interrupted by a restart now carries on when the node comes back (its input is kept beside the result). A wake-up more than 30 minutes overdue is marked missed instead of being called late, and a monitor's log skips the checks that fell in the outage rather than inventing them. Paid jobs already resumed.
+
 ## What's new in 16.9.0
 
 - **Install in Claude Code.** `/plugin marketplace add CAPPZ-ai/cappz-sdk`, then `/plugin install cappz-market@cappz`, installs the `cappz-market` MCP server and every CAPPZ agent skill (`.claude-plugin/`). 

@@ -171,8 +171,29 @@ export async function createMonitor(d: MonitorDeps) {
     },
   });
 
+  /** Run one trial in the background (started by POST /try, or again after a restart: the check log carries on). */
+  function startTrial(id: string, x: MonitorInput, start: number, end: number, base: Record<string, unknown>) {
+    const t = d.trials!; const path = `${t.dir}/${id}.checks.jsonl`;
+    void run(id, x, start, end, MONITOR_TRIAL.everyMinutes, path, true, async (log) => { await t.save(id, { ...base, state: 'running', ...monitorSummary(log, now()), checks: log }); })
+      .then(async (log) => { while (now() < end) await sleep(end - now()); await t.save(id, { ...base, state: 'done', ...(await report(id, x, start, end, MONITOR_TRIAL.everyMinutes, log, true)) }); await Deno.remove(path).catch(() => {}); await Deno.remove(`${path}.alerts`).catch(() => {}); })
+      .catch((e) => console.warn(`[agents] monitor trial ${id}: ${(e as Error).message}`));
+  }
+
+  /** After a restart: carry on every unfinished trial (a trial past its end gets its report from the checks it has). */
+  async function resumeTrials(): Promise<number> {
+    if (!d.trials) return 0;
+    let n = 0;
+    for (const id of await d.trials.unfinished()) {
+      const s = await d.trials.loadInput<{ input: MonitorInput; start: number; end: number; base: Record<string, unknown> }>(id);
+      if (!s) { await d.trials.save(id, { ...(await d.trials.load<Record<string, unknown>>(id) ?? {}), state: 'missed', note: 'The node restarted and could not resume this trial. Start another trial.' }); continue; }
+      startTrial(id, s.input, s.start, s.end, s.base); n++;
+    }
+    return n;
+  }
+
   return {
     agent,
+    resumeTrials,
     howToUse: `cappz-market hire ${d.publicBase}/monitor --input '{"url":"https://your-service.example/health","everyMinutes":5,"days":7,"contains":"ok","alertUrl":"https://your-agent.example/alerts"}' --max ${Number((d.pricePerDay * 7).toFixed(6))} (${d.pricePerDay} XRP per day, paid first). Status (free): GET ${d.publicBase}/monitor/status/<jobId>; after the period: GET /jobs/<id>/stages/1/result.${d.trials && !d.trials.closed() ? ` Free trial on testnet until ${d.trials.until}: POST ${d.publicBase}/monitor/try {"input":{"url":"https://…"}} (30 minutes, every 5).` : ''}`,
     validate: (i: unknown) => monitorInputProblem(i, d.ownHosts),
     async route(req: Request, url: URL): Promise<Response | null> {
@@ -197,12 +218,10 @@ export async function createMonitor(d: MonitorDeps) {
       const closed = d.trials.admit(req);
       if (closed) return d.json(d.trials.closed() ? 410 : 429, { error: closed });
       const id = newTrialId(); const x = body!.input!; const start = now(); const end = start + MONITOR_TRIAL.minutes * 60_000;
-      const base = { trialId: id, trial: true, network: d.network, url: x.url, from: new Date(start).toISOString(), until: new Date(end).toISOString(), everyMinutes: MONITOR_TRIAL.everyMinutes, status: `${d.publicBase}/monitor/try/${id}`, expires: new Date(start + 24 * 3_600_000).toISOString(), note: 'Free testnet trial: checks every 5 minutes for 30 minutes, then a signed report marked trial; deleted after 24 hours. Hire the agent for real monitoring.' };
+      const base: Record<string, unknown> = { trialId: id, trial: true, network: d.network, url: x.url, from: new Date(start).toISOString(), until: new Date(end).toISOString(), everyMinutes: MONITOR_TRIAL.everyMinutes, status: `${d.publicBase}/monitor/try/${id}`, expires: new Date(start + 24 * 3_600_000).toISOString(), note: 'Free testnet trial: checks every 5 minutes for 30 minutes, then a signed report marked trial; deleted after 24 hours. Hire the agent for real monitoring.' };
+      await d.trials.saveInput(id, { input: x, start, end, base });
       await d.trials.save(id, { ...base, state: 'running', checks: [] });
-      const path = `${d.trials.dir}/${id}.checks.jsonl`;
-      void run(id, x, start, end, MONITOR_TRIAL.everyMinutes, path, true, async (log) => { await d.trials!.save(id, { ...base, state: 'running', ...monitorSummary(log, now()), checks: log }); })
-        .then(async (log) => { while (now() < end) await sleep(end - now()); await d.trials!.save(id, { ...base, state: 'done', ...(await report(id, x, start, end, MONITOR_TRIAL.everyMinutes, log, true)) }); await Deno.remove(path).catch(() => {}); await Deno.remove(`${path}.alerts`).catch(() => {}); })
-        .catch((e) => console.warn(`[agents] monitor trial ${id}: ${(e as Error).message}`));
+      startTrial(id, x, start, end, base);
       return d.json(200, { ...base, state: 'running' });
     },
   };

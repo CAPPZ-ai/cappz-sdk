@@ -163,3 +163,43 @@ Deno.test('monitor trial: checks on a fake clock, alerts once on the change, end
   for (let i = 0; i < 50; i++) { const s = await mon.route(req(`/agents/monitor/try/${t.trialId}`), new URL(`https://node.test/agents/monitor/try/${t.trialId}`)); const v = await s!.json(); if (v.state === 'done') { eq([v.report.payload.trial, v.report.payload.checks, v.report.payload.outages.length, v.checks[1].prev.length], [true, 6, 1, 64], 'signed trial report'); eq(alerts.length, 2, 'down, then up'); return; } await new Promise((res) => setTimeout(res, 5)); }
   throw new Error('trial did not finish');
 });
+
+Deno.test('trials resume after a restart (16.9.1): a waiting wake-up is made, one long overdue is marked missed', async () => {
+  const now = Date.parse('2026-12-06T04:00:00Z');
+  const dir = await Deno.makeTempDir();
+  const never = () => new Promise<void>(() => {}); // the first process "dies" before the call is due
+  const first = await createWakeup({ ...(await common(dir)), jobDir: `${dir}/wake`, price: 0.01, maxDays: 30, now: () => now, sleep: never, fetchImpl: async () => new Response('', { status: 200 }) });
+  const start = async (inMinutes: number) => (await (await first.route(req('/agents/wakeup/try', { input: { url: 'https://agent.example/wake', inMinutes } }, `9.9.9.${inMinutes}`), new URL('https://node.test/agents/wakeup/try')))!.json()).trialId as string;
+  const soon = await start(2); const later = await start(9);
+
+  // The restarted process: 40 minutes later the 2-minute trial is 38 minutes overdue (missed), the 9-minute one 31 (missed too);
+  // so restart after 20 minutes instead: both are still within the 30-minute grace and are made.
+  let clock = now + 20 * 60_000; const calls: string[] = [];
+  const second = await createWakeup({ ...(await common(dir)), jobDir: `${dir}/wake`, price: 0.01, maxDays: 30, now: () => clock, sleep: async (ms) => { clock += ms; }, fetchImpl: async (_u, init) => { calls.push(JSON.parse(String(init!.body)).record.payload.trialId); return new Response('', { status: 200 }); } });
+  eq(await second.resumeTrials(), 2, 'both waiting trials resumed');
+  const view = async (w: typeof second, id: string) => (await (await w.route(req(`/agents/wakeup/try/${id}`), new URL(`https://node.test/agents/wakeup/try/${id}`)))!.json());
+  for (let i = 0; i < 50 && ((await view(second, soon)).state !== 'done' || (await view(second, later)).state !== 'done'); i++) await new Promise((res) => setTimeout(res, 5));
+  eq([(await view(second, soon)).delivered, (await view(second, later)).delivered, calls.sort()], [1, 1, [soon, later].sort()], 'each made once after the restart');
+  eq(await second.resumeTrials(), 0, 'nothing left to resume');
+
+  // A trial whose call is more than 30 minutes overdue when the node comes back is marked missed, never fired late.
+  const third = await start(3);
+  const late = await createWakeup({ ...(await common(dir)), jobDir: `${dir}/wake`, price: 0.01, maxDays: 30, now: () => now + 3 * 3_600_000, sleep: never, fetchImpl: async () => { throw new Error('must not call'); } });
+  eq(await late.resumeTrials(), 0, 'nothing resumed');
+  eq((await view(late, third)).state, 'missed', 'marked missed');
+});
+
+Deno.test('monitor trial resumes after a restart and reports from the checks it has', async () => {
+  const now = Date.parse('2026-12-06T04:00:00Z');
+  const dir = await Deno.makeTempDir();
+  const never = () => new Promise<void>(() => {});
+  const first = await createMonitor({ ...(await common(dir)), jobDir: `${dir}/mon`, pricePerDay: 0.05, now: () => now, sleep: never, fetchImpl: async () => new Response('ok', { status: 200 }) });
+  const id = (await (await first.route(req('/agents/monitor/try', { input: { url: 'https://example.com/health' } }), new URL('https://node.test/agents/monitor/try')))!.json()).trialId as string;
+  let clock = now + 10 * 60_000;
+  const second = await createMonitor({ ...(await common(dir)), jobDir: `${dir}/mon`, pricePerDay: 0.05, now: () => clock, sleep: async (ms) => { clock += ms; }, fetchImpl: async () => new Response('ok', { status: 200 }) });
+  eq(await second.resumeTrials(), 1, 'resumed');
+  const view = async () => (await (await second.route(req(`/agents/monitor/try/${id}`), new URL(`https://node.test/agents/monitor/try/${id}`)))!.json());
+  for (let i = 0; i < 100 && (await view()).state !== 'done'; i++) await new Promise((res) => setTimeout(res, 5));
+  const v = await view();
+  eq([v.state, v.report?.eventType, v.report?.payload.trial, v.report?.payload.checks], ['done', 'EndpointMonitorReport', true, 5], 'signed report after the restart: 04:00, then 04:10–04:25 (the 04:05 slot fell in the outage and is not invented)');
+});
