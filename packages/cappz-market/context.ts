@@ -20,7 +20,7 @@ import { sha256Hex } from '../../src/lib/governance/PrinciplesChainlet';
 import { generateBoxKeyPair, upgradeBoxKeyPair } from '../../src/lib/crypto/sealedBox';
 import { resolveMarket, type MarketState } from '../../src/lib/marketplace/replay';
 import { DEMO_YOU, DemoRunner, seedDemoMarket } from '../../src/lib/marketplace/demo';
-import { MARKET_NETWORKS, PUBLIC_LOG_PARTITION, attributePublicLog, authorHashOf, marketPartition, publishToPublicLog, pullPublicLog, type MarketNetwork, type PublicLogPort } from '../../src/lib/marketplace/publicLog';
+import { MARKET_NETWORKS, PUBLIC_LOG_PARTITION, attributePublicLog, authorHashOf, marketPartition, publishToPublicLog, pullPublicLog, type MarketNetwork, type PublicEntry, type PublicLogPort } from '../../src/lib/marketplace/publicLog';
 import { resolveSettlementPolicy, settlementPolicyFor, type SettlementPolicy } from '../../src/lib/marketplace/settlement';
 import { MARKETPLACE_POW_ROOT } from '../../src/lib/marketplace/MarketplacePaths';
 import type { MarketTx, MarketTxLike } from '../../src/lib/marketplace/ledger';
@@ -205,6 +205,15 @@ export async function resetDemo(): Promise<void> { await saveDemo(await seedDemo
 /** Party id for an account: stable and pseudonymous (the account id never reaches the public log). */
 export const partyIdForAccount = async (userId: string) => `p-${(await sha256Hex(`marketplace-agent-party|${userId}`)).slice(0, 16)}`;
 
+/** v16-09-00: one network's shared log as the mirror holds it (every entry, with its author and when it arrived). */
+export async function publicEntries(o: GlobalOptions, accessToken: string | null = null): Promise<{ network: MarketNetwork; partition: string; entries: PublicEntry[] }> {
+  const network = marketNetwork(o);
+  const d = await getDiscovery();
+  const partition = d.publicLog.partitions?.[network] ?? (network === 'testnet' ? d.publicLog.partition : null);
+  if (partition !== marketPartition(network)) throw new ToolError(`The marketplace at ${marketUrl()} does not list a ${network} market this tool can use.`, 'Update cappz-market, or pick another --network.');
+  return { network, partition, entries: await pullPublicLog(mirrorPort(accessToken, partition), null) };
+}
+
 export async function loadMarket(o: GlobalOptions, needSession = false): Promise<Market> {
   if (o.demo) {
     const r = await demoRunner();
@@ -216,13 +225,8 @@ export async function loadMarket(o: GlobalOptions, needSession = false): Promise
       now: () => r.now(), aside: 0,
     } as Market;
   }
-  const network = marketNetwork(o);
-  const d = await getDiscovery();
-  const partition = d.publicLog.partitions?.[network] ?? (network === 'testnet' ? d.publicLog.partition : null);
-  if (partition !== marketPartition(network)) throw new ToolError(`The marketplace at ${marketUrl()} does not list a ${network} market this tool can use.`, 'Update cappz-market, or pick another --network.');
   const s = await session(needSession);
-  const port = mirrorPort(s?.accessToken ?? null, partition);
-  const entries = await pullPublicLog(port, null);
+  const { network, partition, entries } = await publicEntries(o, s?.accessToken ?? null);
   const attribution = attributePublicLog(entries);
   const txs = attribution.accepted;
   const state = resolveMarket(txs);

@@ -27,6 +27,15 @@
  *                      a signed pass/fail with errors by line. The message is validated when the job opens and never kept.
  *                      Pay on completion. Off (503) when no schema set loads.
  *
+ *   /agents/wakeup     Scheduled wake-up (16.9.0, wakeup.ts): calls the buyer's HTTPS endpoint at chosen times (once or every
+ *                      N minutes, up to 1000 calls in CAPPZ_WAKEUP_MAX_DAYS) with a node-signed record; retries; pay first.
+ *   /agents/snapshot   Signed web snapshot (16.9.0, snapshot.ts): what a public URL served at a moment (redirects, status,
+ *                      headers, title, body and its SHA-256), signed. Pay on completion.
+ *   /agents/monitor    Signed uptime monitor (16.9.0, monitor.ts): checks a URL every 5–60 minutes for 1–30 days, signed
+ *                      alerts on every up/down change, a signed uptime report at the end. Pay first, per day.
+ *                      All three fetch only public addresses (publicUrl.ts) and offer a free testnet trial until
+ *                      CAPPZ_TRIAL_UNTIL (trial.ts): POST <agent>/try, results deleted after 24 hours.
+ *
  *   /agents/timestamp  Signed timestamp: a SHA-256 in, a receipt signed with the
  *                      node key out (verifyEdgeTx checks it). Pay on completion.
  *   /agents/webhook    Signed webhook receiver: an endpoint for CAPPZ_WEBHOOK_DAYS
@@ -103,6 +112,10 @@ import { createSealedStore } from './sealedServer.ts';
 import { sealedInputProblem } from './sealed.ts';
 import { createXmlValidate } from './xmlValidate.ts';
 import { createDeadman, deadmanInputProblem } from './deadmanServer.ts';
+import { createWakeup } from './wakeup.ts';
+import { createSnapshot } from './snapshot.ts';
+import { createMonitor } from './monitor.ts';
+import { createTrials } from './trial.ts';
 import { nodeAgentCard } from '../../../src/lib/marketplace/nodeAgentCard.ts';
 import sdkPackage from '../../../package.json' with { type: 'json' };
 import { authorizeGuardJob, checkInputProblem, keyExposureInputProblem, type KeyExposureInput, fullPolicy, guardInputProblem, guardWalletFor, setupFromAccountInfo, validatedFromAccountTx, windowSpent, GUARD_DERIVATION, type VaultCheckInput, type VaultGuardInput } from './vault.ts';
@@ -139,6 +152,14 @@ const SEALED_SETTINGS = {
 };
 // 16.7.0 — ISO 20022 / FpML validation: schemas from CAPPZ_XSD_DIR (tools/fetch-xsd.ts); none loaded → the agent is off.
 const XML_VALIDATE_PRICE = Number(env('CAPPZ_XML_VALIDATE_PRICE_XRP', '0.05'));
+// 16.9.0: wakeup, snapshot, monitor, and the free testnet trial (never on mainnet; off unless CAPPZ_TRIAL_UNTIL is set).
+const WAKEUP_PRICE = Number(env('CAPPZ_WAKEUP_PRICE_XRP', '0.01'));
+const WAKEUP_MAX_DAYS = Number(env('CAPPZ_WAKEUP_MAX_DAYS', '30'));
+const SNAPSHOT_PRICE = Number(env('CAPPZ_SNAPSHOT_PRICE_XRP', '0.05'));
+const MONITOR_PRICE = Number(env('CAPPZ_MONITOR_PRICE_XRP_PER_DAY', '0.05'));
+const TRIAL_UNTIL = env('CAPPZ_TRIAL_UNTIL');
+const TRIAL_PER_CALLER = Number(env('CAPPZ_TRIAL_PER_CALLER_PER_DAY', '5'));
+const TRIAL_PER_DAY = Number(env('CAPPZ_TRIAL_PER_DAY', '300'));
 const VAULT_RECONCILE_MS = Number(env('CAPPZ_VAULT_RECONCILE_SECONDS', '600')) * 1000;
 // 16.7.0 — dead-man switch: release keys derived from CAPPZ_DEADMAN_SECRET (unset → not offered). Back it up.
 const DEADMAN_SECRET = env('CAPPZ_DEADMAN_SECRET');
@@ -693,6 +714,7 @@ async function watchLong(agent: PaidAgent): Promise<void> {
   }
 }
 let ticking = false;
+let lastTrialPurge = 0;
 setInterval(async () => {
   if (ticking) return; ticking = true;
   try { await timestamp.tick(); } catch (e) { console.warn('[agents] timestamp tick:', (e as Error).message); }
@@ -704,6 +726,10 @@ setInterval(async () => {
   if (sealed) try { await watchLong(sealed.agent); await sealed.purgeExpired(); } catch (e) { console.warn('[agents] sealed-store watch:', (e as Error).message); }
   if (deadman) try { await watchLong(deadman.agent); await deadman.tick(); } catch (e) { console.warn('[agents] deadman watch:', (e as Error).message); }
   if (xmlValidate.on) try { await xmlValidate.agent.tick(); } catch (e) { console.warn('[agents] xml-validate tick:', (e as Error).message); }
+  try { await snapshot.agent.tick(); } catch (e) { console.warn('[agents] snapshot tick:', (e as Error).message); }
+  try { await watchLong(wakeup.agent); } catch (e) { console.warn('[agents] wakeup watch:', (e as Error).message); }
+  try { await watchLong(monitor.agent); } catch (e) { console.warn('[agents] monitor watch:', (e as Error).message); }
+  if (Date.now() - lastTrialPurge > 3_600_000) { lastTrialPurge = Date.now(); for (const t of allTrials) await t.purge().catch(() => 0); }
   // Active guard periods: reconcile each vault every 10 minutes (alerts on any outflow the guard did not approve).
   if (GUARD_SECRET) for (const j of (await vaultGuard.jobs().catch(() => [])).filter((j) => j.state === 'working')) {
     if (Date.now() - (lastReconcile.get(j.jobId) ?? 0) < VAULT_RECONCILE_MS) continue;
@@ -743,6 +769,15 @@ const deadman = DEADMAN_SECRET ? await createDeadman({
     if (!r.ok) throw new Error(`email provider ${r.status}`);
   } } } : {}),
 }) : null;
+// ─── Agents 10–12 (16.9.0): wakeup, snapshot, monitor — public addresses only (publicUrl.ts), free testnet trial (trial.ts) ─
+const OWN_HOSTS = [new URL(PUBLIC_BASE).hostname, ...(env('CAPPZ_AGENT_PEER_BASE') ? [new URL(env('CAPPZ_AGENT_PEER_BASE')!).hostname] : [])];
+const trialsFor = (agent: string) => (NETWORK === 'mainnet' || !TRIAL_UNTIL ? null : createTrials({ network: NETWORK, until: TRIAL_UNTIL, perCallerPerDay: TRIAL_PER_CALLER, perDay: TRIAL_PER_DAY, dir: `${DATA}/trials` }, agent));
+const watchDeps = { network: NETWORK, payTo: PAY_TO, pow: POW, publicBase: PUBLIC_BASE, nodeKeyHex: key.publicKeyHex, ownHosts: OWN_HOSTS, fileJobStore, signed, evidenceFor, verifyHow: VERIFY_HOW, json };
+const wakeup = await createWakeup({ ...watchDeps, jobDir: `${DATA}/wakeup`, price: WAKEUP_PRICE, maxDays: WAKEUP_MAX_DAYS, trials: trialsFor('wakeup') });
+const snapshot = await createSnapshot({ ...watchDeps, jobDir: `${DATA}/snapshot`, price: SNAPSHOT_PRICE, trials: trialsFor('snapshot') });
+const monitor = await createMonitor({ ...watchDeps, jobDir: `${DATA}/monitor`, pricePerDay: MONITOR_PRICE, trials: trialsFor('monitor') });
+const allTrials = [trialsFor('wakeup'), trialsFor('snapshot'), trialsFor('monitor')].filter((t) => t !== null);
+if (NETWORK !== 'mainnet') console.log(TRIAL_UNTIL ? `[agents] free testnet trials of wakeup, snapshot and monitor until ${TRIAL_UNTIL} (${TRIAL_PER_CALLER} per caller per day)` : '[agents] no free trials (set CAPPZ_TRIAL_UNTIL on the testnet instance to offer them)');
 if (!deadman) console.warn('[agents] dead-man switch off: set CAPPZ_DEADMAN_SECRET (32+ random characters, backed up) to offer it');
 if (xmlValidate.on) console.log(`[agents] xml-validate: ${xmlValidate.loaded.length} schema set(s) loaded, manifest ${xmlValidate.schemas.manifestSha256.slice(0, 16)}…`);
 else console.warn(`[agents] xml-validate off: ${xmlValidate.why}`);
@@ -799,6 +834,9 @@ const AGENTS: Record<string, { agent: PaidAgent; howToUse: string; validate: (in
     // POST /jobs is answered by xmlValidate.route (validation happens there, before any job exists).
     validate: () => 'Send {"input":{"xml":"…"}} to /xml-validate/jobs.',
   } } : {}),
+  wakeup: { agent: wakeup.agent, howToUse: wakeup.howToUse, validate: wakeup.validate },
+  snapshot: { agent: snapshot.agent, howToUse: snapshot.howToUse, validate: snapshot.validate },
+  monitor: { agent: monitor.agent, howToUse: monitor.howToUse, validate: monitor.validate },
   draw: {
     agent: draw,
     howToUse: `cappz-market hire ${PUBLIC_BASE}/draw --input '{"entries":["ann","bob","cy"],"winners":1,"public":true}' --max ${DRAW_PRICE} — or POST /jobs → pay the one stage → GET ${PUBLIC_BASE}/draw/commitments/<jobId> (share it before the draw) → after drawAt GET /jobs/<id>/stages/1/result (free)`,
@@ -815,7 +853,9 @@ const VARS = docVars({
   timestampPrice: TIMESTAMP_PRICE, webhookPrice: WEBHOOK_PRICE, webhookDays: WEBHOOK_DAYS,
   drawPrice: DRAW_PRICE, drawMaxDays: DRAW_MAX_DAYS, drawMinLeadSeconds: DRAW_MIN_LEAD_MS / 1000,
   vaultCheckPrice: VAULT_CHECK_PRICE, vaultGuardPrice: VAULT_GUARD_PRICE, vaultGuardDays: VAULT_GUARD_DAYS,
-  keyExposurePrice: KEY_EXPOSURE_PRICE, xmlValidatePrice: XML_VALIDATE_PRICE, deadmanPrice: DEADMAN_PRICES.year, deadmanMonthPrice: DEADMAN_PRICES.month,
+  keyExposurePrice: KEY_EXPOSURE_PRICE, xmlValidatePrice: XML_VALIDATE_PRICE,
+  wakeupPrice: WAKEUP_PRICE, wakeupMaxDays: WAKEUP_MAX_DAYS, snapshotPrice: SNAPSHOT_PRICE, monitorPricePerDay: MONITOR_PRICE,
+  trialUntil: NETWORK === 'mainnet' ? '' : TRIAL_UNTIL ?? '', deadmanPrice: DEADMAN_PRICES.year, deadmanMonthPrice: DEADMAN_PRICES.month,
   sealedPricePerGb: SEALED_PRICE, sealedDays: SEALED_SETTINGS.days, sealedGraceDays: SEALED_SETTINGS.graceDays,
   sealedMaxGb: SEALED_SETTINGS.maxGb, sealedMaxObjectMb: SEALED_SETTINGS.maxObjectBytes / 1024 ** 2,
   peerBase: env('CAPPZ_AGENT_PEER_BASE', '')!.replace(/\/+$/, ''),
@@ -931,6 +971,35 @@ function openapi(): unknown {
         '/vault-guard/cosign/{jobId}': { post: { summary: 'Ask the guard to co-sign one prepared (autofilled, unsigned) transaction', parameters: [idParam], requestBody: { required: true, content: { 'application/json': { schema: { type: 'object', required: ['tx'], properties: { tx: { type: 'object' } } } } } }, responses: { 200: { description: '{ approved: true, txBlob, approval, record }' }, 422: { description: '{ approved: false, reasons, record }' }, 402: { description: 'Not paid' }, 410: { description: 'Period ended' } } } },
         '/vault-guard/status/{jobId}': { get: { summary: 'Period, policy, decisions and the last reconciliation time', parameters: [idParam], responses: { 200: { description: 'Status' } } } },
       } : {}),
+      ...agentPaths('wakeup', { type: 'object', required: ['url'], properties: {
+        url: { type: 'string', format: 'uri', description: 'Your HTTPS endpoint (public address). Each call is a POST {record, verify}; record is a node-signed WakeupFired.' },
+        at: { type: 'string', format: 'date-time', description: 'First call (at least a minute ahead). Or inMinutes.' },
+        inMinutes: { type: 'number', minimum: 1, default: 1, description: 'First call, minutes after the payment is recorded.' },
+        everyMinutes: { type: 'integer', minimum: 5, description: 'Interval, with count above 1.' },
+        count: { type: 'integer', minimum: 1, maximum: 1000, default: 1, description: `Calls (price ${WAKEUP_PRICE} XRP each); the last within ${WAKEUP_MAX_DAYS} days.` },
+        payload: { description: 'Any JSON (≤ 4 KB), returned to you in every call.' },
+        label: { type: 'string', maxLength: 100 },
+      } }),
+      '/wakeup/status/{jobId}': { get: { summary: 'Schedule, next call, delivered/failed counts and the last attempts (free)', parameters: [idParam], responses: { 200: { description: 'Status' } } } },
+      ...agentPaths('snapshot', { type: 'object', required: ['url'], properties: {
+        url: { type: 'string', format: 'uri', description: 'A public http(s) URL (ports 80, 443, 8080, 8443).' },
+        includeBody: { type: 'boolean', default: true, description: 'Return the body (base64, ≤ 5 MB); the signed record always holds its SHA-256.' },
+        label: { type: 'string', maxLength: 100 },
+      } }),
+      ...agentPaths('monitor', { type: 'object', required: ['url'], properties: {
+        url: { type: 'string', format: 'uri' },
+        everyMinutes: { type: 'integer', minimum: 5, maximum: 60, default: 5 },
+        days: { type: 'integer', minimum: 1, maximum: 30, default: 1, description: `Price ${MONITOR_PRICE} XRP per day.` },
+        expectStatus: { type: 'array', items: { type: 'integer' }, minItems: 2, maxItems: 2, description: 'Inclusive status range counted as up (default [200, 399]).' },
+        contains: { type: 'string', maxLength: 200, description: 'Text the body must contain.' },
+        alertUrl: { type: 'string', format: 'uri', description: 'HTTPS URL that receives each signed up/down change.' },
+        label: { type: 'string', maxLength: 100 },
+      } }),
+      '/monitor/status/{jobId}': { get: { summary: 'Uptime so far, outages, latency, the last 20 checks and alerts (free)', parameters: [idParam], responses: { 200: { description: 'Status' } } } },
+      ...(NETWORK !== 'mainnet' && TRIAL_UNTIL ? Object.fromEntries(['wakeup', 'snapshot', 'monitor'].flatMap((n) => [
+        [`/${n}/try`, { post: { summary: `Free testnet trial of ${n} until ${TRIAL_UNTIL}: no wallet, no payment, smaller limits, marked trial, deleted after 24 hours`, requestBody: { required: true, content: { 'application/json': { schema: { type: 'object', required: ['input'], properties: { input: { type: 'object' } } } } } }, responses: { 200: { description: 'Trial started (or, for snapshot, its result)' }, 410: { description: 'The free trial has ended' }, 429: { description: 'Today\'s trials are used up' } } } }],
+        [`/${n}/try/{trialId}`, { get: { summary: 'A trial\'s state and result', parameters: [{ name: 'trialId', in: 'path', required: true, schema: { type: 'string', pattern: '^trial-[0-9a-f]{16}$' } }], responses: { 200: { description: 'Trial' }, 404: { description: 'Unknown or deleted' } } } }],
+      ])) : {}),
       '/draw/log': { get: { summary: 'Every commitment this node signed, oldest first, each naming the one before it (hash chain). No entries.', parameters: [{ name: 'from', in: 'query', schema: { type: 'integer', minimum: 0 } }], responses: { 200: { description: '{ total, from, commitments: [signed DrawCommitted] } (at most 200)' } } } },
       '/draw/commitments/{jobId}': { get: { summary: 'One signed commitment: list SHA-256, count, winners, drawAt, the ledger it followed', parameters: [idParam], responses: { 200: { description: 'Signed DrawCommitted' }, 404: { description: 'No commitment yet (unpaid) or unknown job' } } } },
       '/draw/draws/{jobId}': { get: { summary: 'A public draw\'s result (JSON; a page for browsers)', parameters: [idParam], responses: { 200: { description: 'Result: draw, commitment, winners, entries if sent' }, 404: { description: 'Not public, not drawn yet, or unknown' } } } },
@@ -942,7 +1011,7 @@ function openapi(): unknown {
   };
 }
 
-const ROUTE = /^\/agents\/(timestamp|webhook|draw|vault-check|vault-guard|key-exposure|sealed-store|xml-validate|deadman)(\/agent|\/health|\/jobs|\/jobs\/(job-[0-9a-f]{16})(\/payments|\/retry|\/stages\/(\d+)\/result)?|\/hooks\/(job-[0-9a-f]{16}))?\/?$/;
+const ROUTE = /^\/agents\/(timestamp|webhook|draw|vault-check|vault-guard|key-exposure|sealed-store|xml-validate|deadman|wakeup|snapshot|monitor)(\/agent|\/health|\/jobs|\/jobs\/(job-[0-9a-f]{16})(\/payments|\/retry|\/stages\/(\d+)\/result)?|\/hooks\/(job-[0-9a-f]{16}))?\/?$/;
 
 async function handle(req: Request): Promise<Response> {
   if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS });
@@ -1001,6 +1070,9 @@ async function handle(req: Request): Promise<Response> {
     if (!xmlValidate.on) return json(503, { error: `The ISO 20022 / FpML validator is off on this node right now: no XSD schema set is loaded. The other agents run as usual.`, docs: docsFor() });
     const xr = await xmlValidate.route(req, url);
     if (xr) return xr;
+  }
+  for (const [prefix, a] of [['/agents/wakeup/', wakeup], ['/agents/snapshot/', snapshot], ['/agents/monitor/', monitor]] as const) {
+    if (url.pathname.startsWith(prefix)) { const r = await a.route(req, url); if (r) return r; }
   }
   if (url.pathname.startsWith('/agents/deadman/') && deadman) { const dr = await deadman.route(req, url); if (dr) return dr; }
   if (url.pathname.startsWith('/agents/sealed-store/') && !sealed) return json(503, { error: 'The sealed store is off on this node right now: its storage drive is unavailable. Try again later.' });

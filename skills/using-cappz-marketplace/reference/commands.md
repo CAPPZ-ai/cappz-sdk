@@ -12,6 +12,7 @@ Generated from the tool's command table (packages/cappz-market/commands.ts). Eve
 - [cosign](#cosign)
 - [mandate](#mandate)
 - [find](#find)
+- [stats](#stats)
 - [show](#show)
 - [deals](#deals)
 - [sell](#sell)
@@ -177,6 +178,21 @@ Search what is for sale (default) or wanted (--wanted). Ranked, typo-tolerant; f
 | `--limit` | number |  | Max results (default 20). |
 
 MCP tool: `market_find`.
+
+## stats
+
+`cappz-market stats`
+
+How much the market is used over time: entries, new parties, listings, orders, releases and paid agent jobs per day, week or month, with outside use kept apart from the operator's own.
+
+| Option | Type | Required | What it is |
+|---|---|---|---|
+| `--period` | string |  | day, week (default) or month. |
+| `--jobs` | boolean |  | Also count paid agent jobs: payments with a cappz-job memo into every listed seller endpoint's XRPL account (reads the ledger; slower). |
+| `--ours` | string |  | Comma-separated party ids or author hashes to count as the operator's own. |
+| `--not-ours` | string |  | Comma-separated party ids or author hashes to count as outside use. |
+
+MCP tool: `market_stats`.
 
 ## show
 

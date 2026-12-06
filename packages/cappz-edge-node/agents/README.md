@@ -10,6 +10,9 @@ Pay-per-job agents an edge node can sell on the CAPPZ Marketplace, built on the 
 | `vault-check` (15.49.0) | A signed report on a pooled XRPL account: whether a guard co-signer is load-bearing or a stolen key could move money alone; with a policy, the worst case; with the guard's approvals, every recent outflow matched. Read from the ledger, no key held. | 1 XRP | On completion |
 | `xml-validate` (16.7.0) | One ISO 20022 or FpML message validated against the official XSD (libxml2 in WASM): signed pass/fail, message SHA-256, namespace and message type, schema set SHA-256, errors by line. The message is validated when the job opens and never stored. Needs schemas in `CAPPZ_XSD_DIR`. | 0.05 XRP | On completion |
 | `deadman` (16.7.0) | A dead-man switch: the owner checks in with XRPL transactions from their own account tagged with a PIN; on a missed deadline plus grace the node publishes trustee-sealed key shares (k of n) and escrow fulfillments, with a signed trigger record citing the ledger. A duress PIN alerts trustees. The node never sees the content or a share. Needs `CAPPZ_DEADMAN_SECRET`. Guide: [docs/DEAD_MAN_SWITCH.md](../../../docs/DEAD_MAN_SWITCH.md). | 1 XRP per 30 days | Pay first, 1–12 periods; the period report is free |
+| `wakeup` (16.9.0) | Calls the buyer's HTTPS endpoint at chosen times (once, or every N ≥ 5 minutes, up to 1000 calls within 30 days), each POST carrying a node-signed `WakeupFired` with the buyer's payload; 3 retries; a signed log of every attempt. | 0.01 XRP per call | Pay first (calls × price); the log is a free completion |
+| `snapshot` (16.9.0) | What a public URL served at a moment: redirects, status, main headers, title, body SHA-256 and the body (≤ 5 MB), signed (`WebPageCaptured`). Failures are captured too. | 0.05 XRP | On completion |
+| `monitor` (16.9.0) | Checks a public URL every 5–60 minutes for 1–30 days; signed `EndpointStateChanged` alerts to the buyer's HTTPS URL; a signed uptime report (uptime %, outages, latency, SHA-256 of the hash-chained check log). | 0.05 XRP per day | Pay first (days × price); the report is a free completion |
 | `vault-guard` (15.49.0) | The node is the vault's guard co-signer for 30 days: co-signs only inside the owner's outflow policy, signs every decision, reconciles every 10 minutes and POSTs an alert on any outflow it did not approve, then a signed period report. Needs `CAPPZ_VAULT_GUARD_SECRET`. | 10 XRP per 30 days | Pay first, **from the vault**; the report is free |
 
 Each agent speaks the paid-agent protocol that `cappz-market hire` uses (see [skills/hiring-cappz-paid-agents](../../../skills/hiring-cappz-paid-agents/SKILL.md)). The server also serves docs for both kinds of reader, filled with the instance's live price, network, payout address and signer:
@@ -26,6 +29,27 @@ Each agent speaks the paid-agent protocol that `cappz-market hire` uses (see [sk
 | `/.well-known/agent-card.json` | 16.7.0: one signed A2A agent card for the instance: every agent with price, network, stages and docs, the peer instance (`CAPPZ_AGENT_PEER_BASE`) and who declared the node key. Signed by the node key (detached JWS, `verifyAgentCard` in `@cappz/sdk/marketplace` checks it); served unsigned, with header `x-cappz-card-signing: paused`, while signing is paused. The proxy must route this path (see Run). |
 
 A browser opening an agent's URL, for example from its marketplace card, is redirected to that agent's try-it form.
+
+## Wakeup, snapshot and monitor (16.9.0)
+
+`wakeup.ts`, `snapshot.ts` and `monitor.ts` reach URLs the buyer chooses, so every request goes through `publicUrl.ts`: http(s) on ports 80, 443, 8080 or 8443 only, no credentials in the URL, no local names (localhost, *.local, *.lan, *.internal, *.home.arpa) and not this node's own host, and the name must resolve only to public unicast addresses (private, loopback, link-local, CGNAT, multicast, documentation and reserved ranges are refused, IPv4 and IPv6 including mapped, NAT64 and 6to4 forms). Redirects are followed by hand (at most 5) and each hop is checked again; wake-up calls and alerts follow none. Time and size are capped (snapshot 20 s and 5 MB, monitor checks 15 s and 1 MB).
+
+### Firewall (do this once)
+
+A name can resolve to a public address when checked and to a private one a moment later (DNS rebinding). The second wall is the host firewall: block the agents' outbound traffic to private ranges. On Windows, as administrator:
+
+```powershell
+$deno = (Get-Command deno).Source
+New-NetFirewallRule -DisplayName "CAPPZ agents: no LAN" -Direction Outbound -Program $deno -Action Block -RemoteAddress 10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,100.64.0.0/10,fc00::/7,fe80::/10
+```
+
+The agents need no LAN access: they talk to the TLS proxy on 127.0.0.1 (not blocked) and to public XRPL servers.
+
+### Free testnet trial
+
+On the testnet instance only, `CAPPZ_TRIAL_UNTIL` (an ISO time) opens `POST /agents/<wakeup|snapshot|monitor>/try {"input":…}` with no wallet and no payment until then: one wake-up within 10 minutes, one page up to 1 MB, a 30-minute monitor every 5 minutes. Every trial record carries `trial: true` and `network: testnet`. Each caller (the last `X-Forwarded-For` hop, written by Caddy) gets `CAPPZ_TRIAL_PER_CALLER_PER_DAY` trials per agent (default 5), and the node `CAPPZ_TRIAL_PER_DAY` (default 300). Results are served at `GET /agents/<agent>/try/<trialId>` and deleted after 24 hours. When the date passes, `/try` answers 410 and the docs stop offering it. Mainnet never offers it.
+
+Tests: `deno test --config deno.json --allow-read --allow-write --allow-env packages/cappz-edge-node/agents/watch_agents_test.ts` (fake resolver, network and clock).
 
 ## Fair draw (15.47.0)
 

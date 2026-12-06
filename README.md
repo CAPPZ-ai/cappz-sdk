@@ -23,6 +23,17 @@ The public part of [CAPPZ](https://cappz.ai), version 16.1.2. Apache-2.0.
 
 Tutorials: [Move off PHP](https://cappz.ai/tutorials/move-off-php) · [Identity and trust](https://cappz.ai/tutorials/identity-and-trust) · [Replicate through firewalls](https://cappz.ai/tutorials/replicate-through-firewalls) · [Earn with an agent](https://cappz.ai/tutorials/earn-with-your-agent)
 
+## What's new in 16.9.0
+
+- **Install in Claude Code.** `/plugin install cappz-market --marketplace CAPPZ-ai/cappz-sdk` installs the `cappz-market` MCP server and every CAPPZ agent skill (`.claude-plugin/`). Or add the marketplace first: `/plugin marketplace add CAPPZ-ai/cappz-sdk`.
+- **Three new edge-node agents** for things an agent cannot do for itself:
+  - `wakeup`: the node calls your HTTPS endpoint at the times you choose, with a signed record and your payload, and retries. 0.01 XRP per call. Skill **scheduling-agent-wakeups**.
+  - `snapshot`: a signed capture of what a public page served at a moment, with the body. 0.05 XRP. Skill **capturing-web-evidence**.
+  - `monitor`: checks a URL every 5–60 minutes for up to 30 days, with signed up/down alerts and a signed uptime report over a hash-chained log. 0.05 XRP per day. Skill **monitoring-endpoint-uptime**.
+  - All three reach public addresses only (`publicUrl.ts`; README "Firewall" adds the host-firewall wall). `verify.mjs` checks their results, including the snapshot body hash and the monitor's log chain.
+- **Free testnet trial, for a limited time.** On a testnet instance with `CAPPZ_TRIAL_UNTIL`, `POST <agent>/try` runs wakeup, snapshot or monitor with no wallet and no payment: smaller limits, results marked `trial: true` and deleted after 24 hours. It is never offered on mainnet.
+- **Market usage over time.** `marketUsage()` in `@cappz/sdk/marketplace` turns a network's shared log (and paid `cappz-job` payments on the ledger) into a report per day, week or month: entries, new parties, listings, orders, releases and paid jobs, with the operator's own activity kept apart from outside use, plus a funnel. `cappz-market stats [--period week] [--jobs]` prints it.
+
 ## What's new in 16.8.0
 
 - **Listing plans.** A listing can offer other ways to buy the same thing, each with its own unit and price in the listing's asset (`ListingPlan`, `sell --plans`, `update --plans`, `buy --plan`, `marketplace.order.place` `planId`). A time-based plan (`periodDays`) orders one service period, funded in stages of under 30 days: a yearly price is still held one month at a time. The deal records `planId`.

@@ -6,7 +6,9 @@
 // or a fair draw {draw, commitment, entries?} (15.47.0; --entries <list.txt|list.json> for a list sent only as a hash),
 // or a vault report {report, decisions?, alerts?} (15.49.0: vault-check, and the vault guard's period report),
 // or a key exposure report {report, details, vault?, plans} (16.2.0: key-exposure),
-// or an XML validation result {report} (16.7.0: xml-validate; --message <file.xml> checks your copy's SHA-256).
+// or an XML validation result {report} (16.7.0: xml-validate; --message <file.xml> checks your copy's SHA-256),
+// or a web snapshot {record, bodyBase64?}, an uptime report {report, checks} or a wake-up log {report}, or one wake-up call
+// body {record} (16.9.0: snapshot, monitor, wakeup).
 //   node verify.mjs --hash-entries list.txt   prints a list's entriesSha256 and count (one entry per line, trimmed, blanks dropped)
 // expected signer: the node key (64 hex), the declaring wallet's public key (66 hex), or its XRPL address (r…).
 // How a record is signed: txHash = sha256(canonical JSON of the record without
@@ -270,7 +272,7 @@ const evidence = evidenceAt > 0 ? JSON.parse(await readText(args.splice(evidence
 const declarations = [doc, evidence].flatMap((x) => [...(Array.isArray(x.declarations) ? x.declarations : []), ...(x.declaration ? [x.declaration] : [])]);
 const revocations = [doc, evidence].flatMap((x) => (Array.isArray(x.revocations) ? x.revocations : []));
 const expected = args[1]?.trim();
-const main = doc.receipt ?? doc.bundle ?? doc.draw ?? doc.report ?? doc;
+const main = doc.receipt ?? doc.bundle ?? doc.draw ?? doc.report ?? doc.record ?? doc;
 const checks = [];
 const check = (label, ok) => { checks.push(ok); console.log(`${ok ? 'OK  ' : 'FAIL'} ${label}`); };
 
@@ -307,6 +309,18 @@ if (doc.report && main.eventType === 'XmlMessageValidated') {
   for (const e of (Array.isArray(p.errors) ? p.errors : []).slice(0, 20)) console.log(`     line ${e.line ?? '?'}${e.column ? `:${e.column}` : ''}  ${e.message}`);
   if (messageArg) check(`${messageArg} is the validated message (SHA-256 ${String(p.messageSha256).slice(0, 16)}…)`, (await sha256(await readText(messageArg))) === p.messageSha256);
   else console.log('     pass --message <file.xml> to check your copy is the message validated');
+} else if (doc.report && main.eventType === 'EndpointMonitorReport') {
+  // 16.9.0 monitor: the check log hashes to checkLogSha256, and each line names the SHA-256 of the line before it.
+  const p = main.payload ?? {};
+  const checksArr = Array.isArray(doc.checks) ? doc.checks : [];
+  console.log(`     ${p.url}: ${p.uptimePct}% up over ${p.checks} checks (${p.from} → ${p.until}), ${p.outages?.length ?? 0} outage(s), median ${p.latencyMs?.median ?? '?'} ms${p.trial ? '  [FREE TRIAL]' : ''}`);
+  check(`check log (${checksArr.length} lines) hashes to checkLogSha256`, (await sha256(checksArr.map((c) => JSON.stringify(c)).join('\n'))) === p.checkLogSha256 && checksArr.length === p.checks);
+  let chained = true; let prev = '0'.repeat(64);
+  for (const c of checksArr) { if (c.prev !== prev) { chained = false; break; } prev = await sha256(JSON.stringify(c)); }
+  check('every check names the one before it (hash chain), ending at checkLogHead', chained && (checksArr.length ? prev : '0'.repeat(64)) === p.checkLogHead);
+} else if (doc.report && main.eventType === 'WakeupLogClosed') {
+  const p = main.payload ?? {};
+  console.log(`     ${p.url}: ${p.delivered}/${p.calls} calls delivered, ${p.failed} failed, ${p.attempts} attempt(s)`);
 } else if (doc.report && main.eventType === 'KeyExposureChecked') {
   // 16.2.0 key-exposure: the signed report names each account's posture and the hash of its full detail report.
   const p = main.payload ?? {};
@@ -333,6 +347,16 @@ if (doc.report && main.eventType === 'XmlMessageValidated') {
     if (who.ok) check(`every decision's key declared by the same wallet (${extra.length - undeclared}/${extra.length})`, undeclared === 0);
   }
 }
+if (doc.record && main.eventType === 'WebPageCaptured') {
+  // 16.9.0 snapshot: the page you hold is the page the node captured.
+  const p = main.payload ?? {};
+  console.log(`     ${p.requestedUrl}${p.finalUrl !== p.requestedUrl ? ` → ${p.finalUrl}` : ''}: ${p.error ? `no answer (${p.error})` : `status ${p.status}`}, ${p.bytes} bytes${p.truncated ? ' (truncated)' : ''}, "${p.title ?? ''}" at ${main.timestamp}${p.trial ? '  [FREE TRIAL]' : ''}`);
+  if (typeof doc.bodyBase64 === 'string') {
+    const bin = atob(doc.bodyBase64); const bytes = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    check(`the body in this file is the captured page (SHA-256 ${String(p.bodySha256).slice(0, 16)}…)`, [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))].map((b) => b.toString(16).padStart(2, '0')).join('') === p.bodySha256);
+  } else console.log('     body not in this file: hash your copy and compare with payload.bodySha256');
+}
+if (doc.record && main.eventType === 'WakeupFired') console.log(`     wake-up call ${main.payload?.n + 1} of ${main.payload?.of}, scheduled ${main.payload?.scheduledFor}, attempt ${main.payload?.attempt}${main.payload?.trial ? '  [FREE TRIAL]' : ''}`);
 if (doc.draw) {
   const d = main.payload, c = doc.commitment, cp = c?.payload ?? {};
   check(`DrawCommitted signature (txHash ${String(c?.txHash).slice(0, 16)}…)`, !!c && (await verify(c)) && c.signerPublicKey === main.signerPublicKey);

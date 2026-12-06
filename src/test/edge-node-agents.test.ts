@@ -15,7 +15,7 @@ import { decodeSeed, deriveAddress, Wallet } from 'xrpl';
 const dir = resolve(__dirname, '../../packages/cappz-edge-node/agents');
 const template = (f: string) => readFileSync(join(dir, 'docs', f), 'utf8');
 /** Hosts a shipped file names, other than public CAPPZ/XRPL/GitHub ones: a node's own name belongs in its settings, never in the code. */
-const ALLOWED_HOSTS = new Set(['cappz.ai', 'github.com', 'raw.githubusercontent.com', 'xrpl.org', '127.0.0.1', /* public XRPL servers verify.mjs reads (15.45.0) */ 'xrplcluster.com', 's1.ripple.com', 's.altnet.rippletest.net', 's.devnet.rippletest.net', /* Xaman */ 'xumm.app', 'apps.xumm.dev', 'xaman.app']);
+const ALLOWED_HOSTS = new Set(['cappz.ai', 'github.com', 'raw.githubusercontent.com', 'xrpl.org', '127.0.0.1', /* public XRPL servers verify.mjs reads (15.45.0) */ 'xrplcluster.com', 's1.ripple.com', 's.altnet.rippletest.net', 's.devnet.rippletest.net', /* Xaman */ 'xumm.app', 'apps.xumm.dev', 'xaman.app', /* RFC 2606 documentation names in examples (16.9.0) */ 'example.com', 'your-agent.example', 'your-service.example']);
 const hostsIn = (text: string) => [...new Set([...text.matchAll(/https?:\/\/([a-z0-9.-]+)/gi)].map((m) => m[1].toLowerCase()))].filter((h) => !ALLOWED_HOSTS.has(h));
 const settings = (network: 'mainnet' | 'testnet') => ({
   publicBase: network === 'mainnet' ? 'https://node.example.com/agents' : 'https://node.example.com/testnet/agents',
@@ -47,7 +47,7 @@ describe('edge node paid agents: docs', () => {
   });
 
   it('each served SKILL.md is a valid Agent Skill (name, third-person description with when-to-use)', () => {
-    for (const f of ['timestamp.SKILL.md', 'webhook.SKILL.md', 'draw.SKILL.md', 'vault-check.SKILL.md', 'vault-guard.SKILL.md', 'xml-validate.SKILL.md']) {
+    for (const f of ['timestamp.SKILL.md', 'webhook.SKILL.md', 'draw.SKILL.md', 'vault-check.SKILL.md', 'vault-guard.SKILL.md', 'xml-validate.SKILL.md', 'wakeup.SKILL.md', 'snapshot.SKILL.md', 'monitor.SKILL.md']) {
       const md = renderDoc(template(f), docVars(settings('mainnet')));
       const fm = /^---\nname: ([a-z0-9-]{1,64})\ndescription: (.+)\n---\n/.exec(md)!;
       expect(fm, f).not.toBeNull();

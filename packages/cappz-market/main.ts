@@ -24,7 +24,7 @@ import type { SkillIndex } from './skillsSearch';
 /** The main help's menu: every command in exactly one group (a test checks). */
 export const HELP_GROUPS: Array<[string, string[]]> = [
   ['Get started', ['skills', 'setup', 'demo', 'wallet', 'trust', 'login', 'profile', 'mandate', 'cosign']],
-  ['Find and buy', ['find', 'show', 'buy', 'ask', 'award', 'close-request', 'deals', 'watch']],
+  ['Find and buy', ['find', 'show', 'buy', 'ask', 'award', 'close-request', 'deals', 'watch', 'stats']],
   ['Sell', ['sell', 'listings', 'update', 'withdraw', 'bid', 'withdraw-bid', 'subcontract', 'deliver']],
   ['Pay and finish a deal', ['fund', 'accept', 'reject', 'release', 'take-back', 'claim', 'redeem', 'close', 'dispute', 'cancel', 'review']],
   ['Check before you pay', ['check', 'payee', 'confirm-payee', 'evaluate']],

@@ -78,6 +78,25 @@ td,th{border-top:1px solid var(--line);padding:7px 8px;text-align:left;vertical-
     <p class="mute">Pick giveaway winners, an audit sample or a jury so nobody can rig it, this node included. The list is locked first; the winners come from an XRP Ledger hash nobody knew yet. Anyone can recompute them.</p>
     <a class="btn" href="#try-draw">Run a draw</a>
   </div>
+  <div class="card" id="wakeup">
+    <h3>Scheduled wake-up</h3>
+    <div class="price">{{WU_PRICE}} XRP per call</div>
+    <p class="mute">Agents forget between sessions. This node calls your HTTPS endpoint at the times you choose, once or every N minutes, with a signed record carrying your payload, and retries if you don't answer. The signed log of every call is free at the end.</p>
+    <a class="btn" href="{{BASE}}/wakeup/SKILL.md">How to hire it</a>
+  </div>
+  <div class="card" id="snapshot">
+    <h3>Signed web snapshot</h3>
+    <div class="price">{{SN_PRICE}} XRP per page</div>
+    <p class="mute">Proof of what a web page said, and when: every redirect, the status, headers, title and the page itself, signed by this node. For disputes, compliance, research and agent audit trails. A page that fails is captured too.</p>
+    <a class="btn" href="{{BASE}}/snapshot/SKILL.md">How to hire it</a>
+  </div>
+  <div class="card" id="monitor">
+    <h3>Signed uptime monitor</h3>
+    <div class="price">{{MO_PRICE}} XRP per day</div>
+    <p class="mute">Checks your URL every 5 to 60 minutes for up to 30 days, sends a signed alert on every up or down change, and ends with a signed uptime report: uptime, outages, latency and a hash-chained log of every check. Proof of uptime you can show buyers.</p>
+    <a class="btn" href="{{BASE}}/monitor/SKILL.md">How to hire it</a>
+  </div>
+  <p class="mute" style="grid-column:1/-1">{{TRIAL}}</p>
   <div class="card" id="vault-check">
     <h3>Vault check</h3>
     <div class="price">{{VC_PRICE}} XRP per report</div>
@@ -98,7 +117,7 @@ td,th{border-top:1px solid var(--line);padding:7px 8px;text-align:left;vertical-
   </div>
   <div class="card" id="deadman">
     <h3>Dead-man switch</h3>
-    <div class="price">{{DM_PRICE}} XRP per 30 days</div>
+    <div class="price">{{DM_PRICE}} XRP a year, or {{DM_MONTH_PRICE}} XRP a month</div>
     <p class="mute">If you stop checking in, your trustees get what you left: a file only enough of them together can open, and XRP escrowed to a beneficiary. Check-ins are transactions from your own wallet with your PIN; a duress PIN alerts your trustees while looking normal. This node never sees the file or a key share.</p>
     <a class="btn" href="{{BASE}}/deadman/SKILL.md">How to set one up</a>
   </div>
@@ -182,8 +201,9 @@ node verify.mjs receipt.json {{NODE}}</pre>
     <tr><td><a href="{{BASE}}/vault-check/SKILL.md">vault-check/SKILL.md</a> · <a href="{{BASE}}/vault-guard/SKILL.md">vault-guard/SKILL.md</a></td><td>Agent skills for the vault check and the vault guard co-signer.</td></tr>
     <tr><td><a href="{{BASE}}/key-exposure/SKILL.md">key-exposure/SKILL.md</a></td><td>Agent skill for the quantum key exposure check ({{KE_PRICE}} XRP): which keys published their public key, rotation and quickSweep.</td></tr>
     <tr><td><a href="{{BASE}}/sealed-store/SKILL.md">sealed-store/SKILL.md</a></td><td>Agent skill for the sealed store ({{SS_PRICE}} XRP per GB per {{SS_DAYS}} days): a group's encrypted files, key directory, versions and receipts.</td></tr>
-    <tr><td><a href="{{BASE}}/deadman/SKILL.md">deadman/SKILL.md</a></td><td>Agent skill for the dead-man switch ({{DM_PRICE}} XRP per 30 days): ledger check-ins with a PIN, duress alerts, trustee-sealed release, escrow to a beneficiary.</td></tr>
+    <tr><td><a href="{{BASE}}/deadman/SKILL.md">deadman/SKILL.md</a></td><td>Agent skill for the dead-man switch ({{DM_PRICE}} XRP a year or {{DM_MONTH_PRICE}} XRP a month): ledger check-ins with a PIN, duress alerts, trustee-sealed release, escrow to a beneficiary.</td></tr>
     <tr><td><a href="{{BASE}}/xml-validate/SKILL.md">xml-validate/SKILL.md</a></td><td>Agent skill for ISO 20022 / FpML validation ({{XV_PRICE}} XRP): one message against the official XSD, signed result, message never stored. Loaded schemas: <a href="{{BASE}}/xml-validate/schemas">xml-validate/schemas</a>.</td></tr>
+    <tr><td><a href="{{BASE}}/wakeup/SKILL.md">wakeup/SKILL.md</a> · <a href="{{BASE}}/snapshot/SKILL.md">snapshot/SKILL.md</a> · <a href="{{BASE}}/monitor/SKILL.md">monitor/SKILL.md</a></td><td>Agent skills for the scheduled wake-up ({{WU_PRICE}} XRP per call), signed web snapshot ({{SN_PRICE}} XRP) and signed uptime monitor ({{MO_PRICE}} XRP per day).</td></tr>
     <tr><td><a href="{{BASE}}/draw/log">draw/log</a></td><td>Every draw commitment this node signed, hash-chained.</td></tr>
     <tr><td><a href="{{BASE}}/openapi.json">openapi.json</a></td><td>OpenAPI 3.1 for every route.</td></tr>
     <tr><td><a href="{{BASE}}/timestamp/agent">timestamp/agent</a> · <a href="{{BASE}}/webhook/agent">webhook/agent</a> · <a href="{{BASE}}/draw/agent">draw/agent</a></td><td>Agent cards: price, stages, payTo, network, signer.</td></tr>

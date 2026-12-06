@@ -15,7 +15,8 @@ import { searchSkills, type SkillIndex } from './skillsSearch';
 import { join, resolve } from 'node:path';
 import type { XrplNetwork } from '../../src/lib/xrpl/ledgerCheck';
 import { isValidClassicAddress } from 'xrpl';
-import { fetchLedgerTx } from '../../src/lib/xrpl/ledgerCheck';
+import { fetchAccountTransactions, fetchLedgerTx } from '../../src/lib/xrpl/ledgerCheck';
+import { USAGE_PERIODS, formatAmounts, marketUsage, paidJobsOf, serviceAccountsOf, type UsagePeriod } from '../../src/lib/marketplace/usage';
 import { isHybridBoxKey, openWith, sealTo, type SealedBox } from '../../src/lib/crypto/sealedBox';
 import * as M from '../../src/lib/marketplace/model';
 import { CATEGORIES, REGIONS, categoryOf, rootCategoryOf } from '../../src/lib/marketplace/catalog';
@@ -37,7 +38,7 @@ import { bankAccountDigest, bindingOf, buildPayeeAnchor, buildPayeeInstructions,
 import type { MarketplaceVerb } from '../../src/lib/marketplace/marketplaceVerbs';
 import type { ContractView, Currency, ListingContent, PartyKind, PartyProfile, PartyRole, SupplyOfferContent, SupplyRequestContent } from '../../src/lib/marketplace/types';
 import type { ListingView, MarketState, RequestView } from '../../src/lib/marketplace/replay';
-import { ToolError, agentKey, agentSigningKey, boxKey, ensureAgentKey, getDiscovery, homeDir, loadMarket, marketNetwork, marketUrl, newWallet, partyIdForAccount, recallSecret, rememberSecret, requireWallet, resetDemo, session, signIn, wallet, walletStatus, type GlobalOptions, type Market } from './context';
+import { ToolError, agentKey, agentSigningKey, boxKey, ensureAgentKey, getDiscovery, homeDir, loadMarket, publicEntries, marketNetwork, marketUrl, newWallet, partyIdForAccount, recallSecret, rememberSecret, requireWallet, resetDemo, session, signIn, wallet, walletStatus, type GlobalOptions, type Market } from './context';
 import { agentRequestHook, signAgentRequest, type RequestSignHook } from '../../src/lib/marketplace/agentRequestAuth';
 import { acceptanceProblems, type AcceptanceSpec } from '../../src/lib/marketplace/acceptance';
 import { milestonePlanPresets } from '../../src/lib/marketplace/rules';
@@ -472,6 +473,42 @@ export const COMMANDS: Command[] = [
       const order = text ? searchMarket(s, text, { kinds: ['listing'] }).map((h) => h.id) : null;
       const ls = s.listings.filter((l) => l.open && l.remaining > 0 && inCat(l.categoryId) && (!region || l.region === region) && (!order || order.includes(l.listingId))).sort((x, y) => (order ? order.indexOf(x.listingId) - order.indexOf(y.listingId) : 0));
       return { forSale: ls.slice(0, lim).map((l) => listingCard(s, l)), total: ls.length, next: ls.length ? 'cappz-market buy <listing id> --quantity …' : 'Nothing listed matches. Ask for it: cappz-market ask --title "…" --category … --quantity … --unit … --by YYYY-MM-DD' };
+    },
+  },
+  {
+    name: 'stats',
+    summary: 'How much the market is used over time: entries, new parties, listings, orders, releases and paid agent jobs per day, week or month, with outside use kept apart from the operator\'s own.',
+    params: [
+      { name: 'period', type: 'string', description: 'day, week (default) or month.' },
+      { name: 'jobs', type: 'boolean', description: 'Also count paid agent jobs: payments with a cappz-job memo into every listed seller endpoint\'s XRPL account (reads the ledger; slower).' },
+      { name: 'ours', type: 'string', description: 'Comma-separated party ids or author hashes to count as the operator\'s own.' },
+      { name: 'notOurs', type: 'string', description: 'Comma-separated party ids or author hashes to count as outside use.' },
+    ],
+    async run(a, o) {
+      if (o.demo) throw new ToolError('stats reads a live market.', 'Drop --demo; pick the market with --network.');
+      const period = String(a.period ?? 'week') as UsagePeriod;
+      if (!USAGE_PERIODS.includes(period)) throw new ToolError(`Unknown period ${period}.`, 'Use day, week or month.');
+      const list = (k: string) => (a[k] ? String(a[k]).split(',').map((x) => x.trim()).filter(Boolean) : []);
+      const { network, entries } = await publicEntries(o);
+      const opts = { period, ours: list('ours'), notOurs: list('notOurs'), now: new Date().toISOString() };
+      let u = marketUsage(entries, opts);
+      if (a.jobs) {
+        const accounts = serviceAccountsOf(u);
+        const txs = (await Promise.all(accounts.map((acct) => fetchAccountTransactions(network, acct, 2000).then((r) => r.txs)))).flat();
+        const ours = u.parties.filter((p) => p.internal && p.xrplAccount).map((p) => p.xrplAccount as string);
+        u = marketUsage(entries, { ...opts, jobs: paidJobsOf(txs, accounts, ours) });
+      }
+      const outside = u.parties.filter((p) => !p.internal);
+      return {
+        network, period, from: u.from, to: u.to,
+        outsideUse: u.lastExternalAt ? `last outside activity ${u.lastExternalAt}` : 'no outside party has used this market yet',
+        totals: u.totals, funnel: u.funnel,
+        volume: { released: formatAmounts(u.volume.released), releasedByOutsiders: formatAmounts(u.volume.externalReleased), ...(a.jobs ? { jobRevenue: formatAmounts(u.volume.jobRevenue), jobRevenueFromOutsiders: formatAmounts(u.volume.externalJobRevenue) } : {}) },
+        series: u.series.filter((r) => r.entries || r.jobs).map((r) => ({ period: r.period, entries: r.entries, outside: r.externalEntries, newParties: r.newParties, listings: r.listings, orders: r.orders, released: formatAmounts(r.released), ...(a.jobs ? { jobs: r.jobs, outsideJobs: r.externalJobs } : {}) })),
+        topListings: u.listings.slice(0, 10).map((l) => ({ id: l.listingId, title: l.title, orders: l.orders, outsideOrders: l.externalOrders, released: formatAmounts(l.released), live: !l.withdrawn })),
+        parties: u.parties.map((p) => ({ id: p.partyId, name: p.name, ours: p.internal, author: p.author.slice(0, 12), firstSeen: p.firstSeen, lastSeen: p.lastSeen, entries: p.entries })),
+        next: outside.length ? 'cappz-market show <party id> for one party\'s deals.' : 'Counted as ours: parties whose author wrote operator entries, and names starting "CAPPZ" or containing "(test)". Adjust with --ours / --notOurs.',
+      };
     },
   },
   {

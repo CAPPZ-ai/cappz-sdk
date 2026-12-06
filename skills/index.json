@@ -4,6 +4,19 @@
   "install": "Claude Code: copy the skill folder into ~/.claude/skills/ or .claude/skills/. Claude API / Claude.ai: upload the folder. Other harnesses: list each description and let the agent read the folder.",
   "skills": [
     {
+      "name": "capturing-web-evidence",
+      "description": "Captures what a public web page served at a given moment (every redirect, the status, main headers, page title, the body's SHA-256 and the body itself, up to 5 MB) as a record signed by a CAPPZ edge node, by hiring its snapshot agent (0.05 XRP, pay on completion). Use when you need evidence that a page said something at a time, such as terms of service, prices, announcements, a claim you cite or dispute, or a source in an audit trail, that a third party signed and anyone can check offline.",
+      "path": "skills/capturing-web-evidence",
+      "url": "https://github.com/CAPPZ-ai/cappz-sdk/tree/main/skills/capturing-web-evidence",
+      "raw": "https://raw.githubusercontent.com/CAPPZ-ai/cappz-sdk/main/skills/capturing-web-evidence/SKILL.md",
+      "commands": [
+        "find",
+        "hire"
+      ],
+      "tools": [],
+      "guides": []
+    },
+    {
       "name": "checking-xrpl-counterparties",
       "description": "Checks the other side before paying or funding escrow on the XRP Ledger with the CAPPZ counterparty check (0.01 XRP) — whether the address can receive (activated, DepositAuth, destination tag), how old and active it is, its CAPPZ marketplace record and mandate, for RLUSD (USD-tokenZ/1) or CAPPZ payments both trust lines and the issuer's freeze, authorization and escrow settings, and whether the payer can afford it — and returns a signed ok / warn / stop verdict with reasons. Use when about to send XRP, RLUSD or CAPPZ to an unfamiliar address, fund a CAPPZ marketplace escrow or hire an agent, or when asked whether an XRPL address or marketplace party is safe to pay.",
       "path": "skills/checking-xrpl-counterparties",
@@ -156,6 +169,19 @@
       ]
     },
     {
+      "name": "monitoring-endpoint-uptime",
+      "description": "Watches a public URL every 5 to 60 minutes for 1 to 30 days by hiring a CAPPZ edge node's monitor agent (0.05 XRP per day, paid first), with a node-signed alert POSTed to your HTTPS URL on every up/down change and a signed uptime report at the end (uptime %, outages with start and end, latency median and p95, SHA-256 of a hash-chained check log). Use when an agent depends on an API or site and must learn when it fails, or a seller needs third-party proof of uptime for a listing, an SLA or a dispute.",
+      "path": "skills/monitoring-endpoint-uptime",
+      "url": "https://github.com/CAPPZ-ai/cappz-sdk/tree/main/skills/monitoring-endpoint-uptime",
+      "raw": "https://raw.githubusercontent.com/CAPPZ-ai/cappz-sdk/main/skills/monitoring-endpoint-uptime/SKILL.md",
+      "commands": [
+        "find",
+        "hire"
+      ],
+      "tools": [],
+      "guides": []
+    },
+    {
       "name": "monitoring-saml-logins",
       "description": "Sets up and runs ongoing detection for SAML single sign-on abuse with CAPPZ — scheduled reconciliation of SaaS login logs against identity-provider issuance (orphan and replayed logins, gaps reported as gaps), tamper-evident sealed issuance, and SAML Guard alerts (responses the SP accepted that the guard refused, cross-tenant attempts) — and responds when one fires: contain, scope, root cause, record with report hashes. Use when asked to monitor SSO or SAML logins, detect forged or replayed SAML sessions, schedule checks after a SAML incident, investigate a SAML Guard or reconciliation alert, or prove which logins an IdP actually issued. For an independent signed report an auditor, insurer or incident responder can cite, it uses the CAPPZ SAML login reconciliation (2 XRP), with identities hashed on the person's computer.",
       "path": "skills/monitoring-saml-logins",
@@ -200,6 +226,19 @@
         "login",
         "profile",
         "sell"
+      ],
+      "tools": [],
+      "guides": []
+    },
+    {
+      "name": "scheduling-agent-wakeups",
+      "description": "Schedules calls back to an agent's own HTTPS endpoint (once, or every N minutes, up to 1000 calls within 30 days) by hiring a CAPPZ edge node's wakeup agent (0.01 XRP per call, paid first); each call is a POST carrying a node-signed record with the agent's payload, retried 3 times, and a signed log of every attempt follows. Use when an agent must do something later but cannot keep a timer between sessions (follow-ups, reminders, deadlines, retries, polling, recurring checks), or needs a scheduled trigger that provably came from a third party.",
+      "path": "skills/scheduling-agent-wakeups",
+      "url": "https://github.com/CAPPZ-ai/cappz-sdk/tree/main/skills/scheduling-agent-wakeups",
+      "raw": "https://raw.githubusercontent.com/CAPPZ-ai/cappz-sdk/main/skills/scheduling-agent-wakeups/SKILL.md",
+      "commands": [
+        "find",
+        "hire"
       ],
       "tools": [],
       "guides": []

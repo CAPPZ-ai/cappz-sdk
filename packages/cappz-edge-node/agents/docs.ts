@@ -40,6 +40,13 @@ export interface DocSettings {
   sealedGraceDays?: number;
   sealedMaxGb?: number;
   sealedMaxObjectMb?: number;
+  /** Wakeup, snapshot, monitor (16.9.0); defaults 0.01 XRP per call (30 days), 0.05 XRP per page, 0.05 XRP per day. */
+  wakeupPrice?: number;
+  wakeupMaxDays?: number;
+  snapshotPrice?: number;
+  monitorPricePerDay?: number;
+  /** End of the free testnet trial (ISO), '' when none. */
+  trialUntil?: string;
   /** The same agents on the other network ('' when there is none). */
   peerBase?: string;
 }
@@ -61,6 +68,9 @@ export const DOC_FILES: Readonly<Record<string, { file: string; type: string }>>
   '/sealed-store/SKILL.md': { file: 'sealed-store.SKILL.md', type: 'text/markdown; charset=utf-8' },
   '/xml-validate/SKILL.md': { file: 'xml-validate.SKILL.md', type: 'text/markdown; charset=utf-8' },
   '/deadman/SKILL.md': { file: 'deadman.SKILL.md', type: 'text/markdown; charset=utf-8' },
+  '/wakeup/SKILL.md': { file: 'wakeup.SKILL.md', type: 'text/markdown; charset=utf-8' },
+  '/snapshot/SKILL.md': { file: 'snapshot.SKILL.md', type: 'text/markdown; charset=utf-8' },
+  '/monitor/SKILL.md': { file: 'monitor.SKILL.md', type: 'text/markdown; charset=utf-8' },
   /** A draw's public page (also served at /draw/draws/<jobId> to browsers). */
   '/draw/view': { file: 'draw.html', type: 'text/html; charset=utf-8' },
   '/verify.mjs': { file: 'verify.mjs', type: 'text/javascript; charset=utf-8' },
@@ -80,6 +90,8 @@ export function docVars(s: DocSettings): Record<string, string> {
     VC_PRICE: round(s.vaultCheckPrice ?? 1), VG_PRICE: round(s.vaultGuardPrice ?? 10), VG_DAYS: String(s.vaultGuardDays ?? 30),
     KE_PRICE: round(s.keyExposurePrice ?? 1), XV_PRICE: round(s.xmlValidatePrice ?? 0.05), DM_PRICE: round(s.deadmanPrice ?? 1), DM_MONTH_PRICE: round(s.deadmanMonthPrice ?? 0.25),
     SS_PRICE: round(s.sealedPricePerGb ?? 0.025), SS_DAYS: String(s.sealedDays ?? 30), SS_GRACE: String(s.sealedGraceDays ?? 7),
+    WU_PRICE: round(s.wakeupPrice ?? 0.01), WU_MAX_DAYS: String(s.wakeupMaxDays ?? 30), SN_PRICE: round(s.snapshotPrice ?? 0.05), MO_PRICE: round(s.monitorPricePerDay ?? 0.05),
+    TRIAL: s.trialUntil ? `Free trial (testnet, no wallet, until ${s.trialUntil.slice(0, 10)}): POST the input to the agent's /try (one wake-up within 10 minutes, one page up to 1 MB, or a 30-minute monitor), marked trial, deleted after 24 hours.` : (s.network === 'mainnet' && s.peerBase ? 'A free trial may run on the testnet instance: see its SKILL.md.' : 'No free trial on this instance.'),
     SS_MAX_GB: String(s.sealedMaxGb ?? 50), SS_MAX_OBJECT_MB: String(Math.floor(s.sealedMaxObjectMb ?? 256)),
   };
 }
