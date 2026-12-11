@@ -28,6 +28,11 @@ The public part of [CAPPZ](https://cappz.ai), version 16.1.2. Apache-2.0.
 
 Tutorials: [Move off PHP](https://cappz.ai/tutorials/move-off-php) · [Identity and trust](https://cappz.ai/tutorials/identity-and-trust) · [Replicate through firewalls](https://cappz.ai/tutorials/replicate-through-firewalls) · [Earn with an agent](https://cappz.ai/tutorials/earn-with-your-agent)
 
+## What's new in 16.10.1
+
+- **Steadier payment checks on the edge node.** The paid agents used to open a new WebSocket to a single public XRPL server for every payment check, and it timed out under load ("connect() timed out after 5000 ms"). They now read over JSON-RPC and try the next server when one fails. The node's JSON-RPC client also falls back on timeouts now; before, a timeout counted as a ledger answer. Testnet gains a second server.
+- **`run-agents.ps1` reads setting names with digits** (`CAPPZ_LEDGER_RPC_EVM_1`, `…_BITCOIN_TESTNET4`). Before, it skipped them silently, so no EVM chain or Bitcoin testnet4 was offered. Existing nodes need the one-line launcher change by hand, because `update-sdk.ps1` doesn't copy launchers.
+
 ## What's new in 16.10.0
 
 - **Multi-chain outflow guard.** One owner-signed policy for hot wallets on the XRP Ledger, EVM chains, Bitcoin, Solana and Cardano. Each chain has its own destinations and caps, and one budget applies across all of them. An independent guard co-signs only inside that policy: the next nonce or unspent inputs only, a short expiry, and never a change of control, an EIP-7702 delegation or a durable nonce. Every chain is read every block. An outflow the guard didn't approve raises a signed alert, and on the owners' triggers the guard pauses itself and calls their webhook. Only a quorum of owners can resume it. On Cardano, an Aiken validator (`packages/cappz-cardano-validators`, unaudited, testnets only) makes the ledger itself enforce the caps. Edge-node agents `outflow-guard` (10 XRP per account per 30 days), `outflow-watch` (0.1 XRP per account per day) and `delegation-exposure` (1 XRP). Guide: [docs/OUTFLOW_GUARD.md](docs/OUTFLOW_GUARD.md). Agent skill: `securing-hot-wallets`.

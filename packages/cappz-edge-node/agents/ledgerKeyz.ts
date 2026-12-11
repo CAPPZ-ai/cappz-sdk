@@ -31,7 +31,7 @@ const SKEW = 5 * 60_000;
 /** Public JSON-RPC endpoints (override with CAPPZ_XRPL_RPC_MAINNET / _TESTNET / _DEVNET). */
 export const XRPL_RPC: Record<XrplNetwork, string[]> = {
   mainnet: ['https://xrplcluster.com/', 'https://s1.ripple.com:51234/'],
-  testnet: ['https://s.altnet.rippletest.net:51234/'],
+  testnet: ['https://s.altnet.rippletest.net:51234/', 'https://testnet.xrpl-labs.com/'],
   devnet: ['https://s.devnet.rippletest.net:51234/'],
 };
 export const XAMAN_NETWORK: Record<XrplNetwork, string> = { mainnet: 'MAINNET', testnet: 'TESTNET', devnet: 'DEVNET' };
@@ -136,7 +136,7 @@ export const xrplRpc: Rpc = async (network, method, params) => {
       const result = (await res.json()).result as Record<string, unknown>;
       if (result?.status === 'error') { const e = new Error(String(result.error_message ?? result.error)); (e as Error & { code?: unknown }).code = result.error; throw e; }
       return result;
-    } catch (e) { last = e; if ((e as { code?: unknown }).code) throw e; }
+    } catch (e) { last = e; if (typeof (e as { code?: unknown }).code === 'string') throw e; } // rippled's own error (txnNotFound…): the answer. Anything else (a timeout's DOMException has a numeric code): try the next server.
   }
   throw last instanceof Error ? last : new Error('XRPL unreachable');
 };
@@ -168,6 +168,23 @@ export async function recentAccountTx(network: XrplNetwork, account: string, rpc
   const at = new Date().toISOString();
   return ((r.transactions as Record<string, unknown>[] | undefined) ?? []).filter((e) => e.validated !== false).map((e) => entryTx(e, network, at));
 }
+
+/**
+ * 16.10.1: the paid agents' payment reader over JSON-RPC (each call tries the next server on failure), replacing a
+ * new WebSocket to a single public server per check, which timed out under load ("connect() timed out after 5000 ms").
+ * Same answers as xrplLedgerReader: incoming = validated Payments to the account, newest first; tx throws when absent.
+ */
+export const rpcLedgerReader = {
+  async incoming(network: XrplNetwork, account: string): Promise<LedgerTx[]> {
+    return (await recentAccountTx(network, account, xrplRpc, 50)).filter((t) => t.type === 'Payment' && t.destination === account);
+  },
+  async tx(network: XrplNetwork, hash: string): Promise<LedgerTx> {
+    if (!/^[0-9A-Fa-f]{64}$/.test(hash)) throw new Error('An XRPL transaction hash is 64 hex characters.');
+    const t = await ledgerTx(network, hash);
+    if (!t) throw new Error('Transaction not found on this network.');
+    return t;
+  },
+};
 
 /** Check one anchor against the ledger now: the declaration and every later revocation by its account. */
 export async function checkAnchor(anchor: { network: XrplNetwork; txHash: string }, nodeKey: string, purpose: string, rpc: Rpc = xrplRpc, at = Date.now()): Promise<LedgerKeyState & { tx?: LedgerTx }> {

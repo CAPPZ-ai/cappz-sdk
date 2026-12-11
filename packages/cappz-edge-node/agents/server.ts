@@ -103,14 +103,16 @@
  * (expired or revoked), as with a file. CAPPZ_KEYZ_DISCOVER=0 turns discovery off.
  */
 import {
-  createPaidAgent, defineAgentOffer, MAX_AUTO_RETRIES, SCHEDULE_PRESETS, xrplLedgerReader,
+  createPaidAgent, defineAgentOffer, MAX_AUTO_RETRIES, SCHEDULE_PRESETS, setDefaultLedgerReader,
   type JobEvent, type JobStore, type PaidAgent, type XrplNetwork,
 } from '../../../src/lib/agentKit/paidAgent.ts';
 import { signEdgeTx, sha256HexOf } from '../../../src/lib/functions/edgeJobs.ts';
 import { loadNodeKey } from '../signingKey.ts';
 import { declarationHash, evaluateKey, type KeyDeclaration, type KeyRevocation } from '../../../src/lib/identity/keyDeclaration.ts';
 import { deriveAddress, isValidClassicAddress } from 'xrpl';
-import { anchorRef, checkAnchor, discoverLedgerAnchors, isLedgerAnchor, xrplRpc, type LedgerAnchor } from './ledgerKeyz.ts';
+import { anchorRef, checkAnchor, discoverLedgerAnchors, isLedgerAnchor, rpcLedgerReader, xrplRpc, type LedgerAnchor } from './ledgerKeyz.ts';
+// 16.10.1: every paid agent reads payments over JSON-RPC with fallback servers (no per-check WebSocket).
+setDefaultLedgerReader(rpcLedgerReader);
 import { DRAW_RULE, drawInputProblem, drawPicks, drawSeed, effectiveDrawAt, entriesHash, findSeedLedger, rpcDrawLedgerReader, type DrawInput } from './draw.ts';
 import { DOC_FILES, docVars, renderDoc, WEBHOOK_DEPOSIT_SHARE } from './docs.ts';
 import { checkSignerSetup, guardCosign, outflowIntentHash, policyHash, reconcileOutflows, worstCaseLoss, signerWeights, type OutflowApproval, type ReconReport } from '../../../src/lib/treasury/vaultGuard.ts';
@@ -711,12 +713,12 @@ function cosign(jobId: string, x: VaultGuardInput, tx: Record<string, unknown>):
 /** For agents whose work waits (webhook: the period; draw: the draw time), which tick() would wait for too. */
 async function watchLong(agent: PaidAgent): Promise<void> {
   const open = (await agent.jobs()).filter((j) => j.state !== 'completed' && j.state !== 'cancelled');
-  const incoming = new Map<string, Awaited<ReturnType<typeof xrplLedgerReader.incoming>>>();
+  const incoming = new Map<string, Awaited<ReturnType<typeof rpcLedgerReader.incoming>>>();
   for (const j of open) {
     const v = await agent.job(j.jobId);
     if (v?.pay) {
       const to = v.pay.destination;
-      if (!incoming.has(to)) incoming.set(to, await xrplLedgerReader.incoming(NETWORK, to));
+      if (!incoming.has(to)) incoming.set(to, await rpcLedgerReader.incoming(NETWORK, to));
       for (const t of incoming.get(to)!.filter((t) => t.destinationTag === v.pay!.destinationTag)) {
         const c = await agent.claimPayment(j.jobId, t.hash).catch(() => null);
         if (c?.state === 'paid') break;

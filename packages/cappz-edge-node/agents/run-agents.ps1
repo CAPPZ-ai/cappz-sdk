@@ -13,7 +13,7 @@ $node = Split-Path $root -Parent
 # Kept equal to the node's run.ps1 (the @cappz/sdk pin): the agents run from the same SDK snapshot.
 $sdkCommit = '0000000000000000000000000000000000000000'
 foreach ($f in "$node\node.env", "$root\$EnvFile") {
-  foreach ($line in Get-Content $f) { if ($line -match '^\s*([A-Z_]+)=(.*)$') { [Environment]::SetEnvironmentVariable($Matches[1], $Matches[2], 'Process') } }
+  foreach ($line in Get-Content $f) { if ($line -match '^\s*([A-Z0-9_]+)=(.*)$') { [Environment]::SetEnvironmentVariable($Matches[1], $Matches[2], 'Process') } }
 }
 $sdk = "$node\sdk-$($sdkCommit.Substring(0, 12))"
 $server = "$sdk\packages\cappz-edge-node\agents\server.ts"

@@ -327,6 +327,12 @@ export type StageWork = (ctx: WorkContext) => Promise<string | Uint8Array | Reco
 
 export interface LedgerReader { incoming(network: XrplNetwork, account: string): Promise<LedgerTx[]>; tx(network: XrplNetwork, hash: string): Promise<LedgerTx> }
 export const xrplLedgerReader: LedgerReader = { incoming: (n, a) => fetchIncomingPayments(n, a), tx: (n, h) => fetchLedgerTx(n, h) };
+let defaultLedgerReader: LedgerReader = xrplLedgerReader;
+/**
+ * 16.10.1: the reader agents use when they are given none. A host with a sturdier ledger connection sets it once
+ * (the edge node: JSON-RPC over HTTPS with fallback servers, instead of a new WebSocket to one server per check).
+ */
+export function setDefaultLedgerReader(r: LedgerReader): void { defaultLedgerReader = r; }
 
 export interface PaidAgentOptions {
   offer: AgentOffer; work: StageWork; store?: JobStore; ledger?: LedgerReader; now?: () => string; newJobId?: () => string;
@@ -346,7 +352,7 @@ export type ResultAnswer =
 export function createPaidAgent(opts: PaidAgentOptions) {
   const offer = defineAgentOffer(opts.offer);
   const store = opts.store ?? memoryJobStore();
-  const ledger = opts.ledger ?? xrplLedgerReader;
+  const ledger: LedgerReader = opts.ledger ?? { incoming: (n, a) => defaultLedgerReader.incoming(n, a), tx: (n, h) => defaultLedgerReader.tx(n, h) };
   const now = opts.now ?? (() => new Date().toISOString());
   const newJobId = opts.newJobId ?? (() => `job-${hex(crypto.getRandomValues(new Uint8Array(8))).toLowerCase()}`);
   /** Work in flight per job, so a stage never runs twice at once and a tick can wait for it. */
