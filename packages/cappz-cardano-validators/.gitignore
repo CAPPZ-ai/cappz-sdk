@@ -1,0 +1,6 @@
+# Aiken compilation artifacts (plutus.json is committed)
+artifacts/
+# Aiken working directory (dependencies, build cache)
+build/
+# Aiken documentation export
+docs/

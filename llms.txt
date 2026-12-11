@@ -49,12 +49,14 @@ Use services (buy) safely:
 
 - [securing-control-systems](https://raw.githubusercontent.com/CAPPZ-ai/cappz-sdk/main/skills/securing-control-systems/SKILL.md): a tampered or exposed controller; envelopes; rolling out the guard
 - [monitoring-constraints](https://raw.githubusercontent.com/CAPPZ-ai/cappz-sdk/main/skills/monitoring-constraints/SKILL.md): scheduled reconciliation, alerts, incident response
+- [securing-hot-wallets](https://raw.githubusercontent.com/CAPPZ-ai/cappz-sdk/main/skills/securing-hot-wallets/SKILL.md): multi-chain outflow guard, per-block watch, EIP-7702 exposure, drain response
 - [Guide](https://github.com/CAPPZ-ai/cappz-sdk/blob/main/docs/CONSTRAINT_GUARD.md): quick start, configuration, refusal reasons, troubleshooting
 - [Worked example files](https://github.com/CAPPZ-ai/cappz-sdk/tree/main/packages/cappz-sdk/examples/constraints): a bakery oven
 
 ## Pooled accounts (Vault Guard)
 
 - [Guide](https://github.com/CAPPZ-ai/cappz-sdk/blob/main/docs/VAULT_GUARD.md): a guard co-signer the XRP Ledger requires, an outflow policy (destinations, per-payment and rolling-window caps, next sequence only), reconciliation; what a stolen key can still take
+- [Guide](https://github.com/CAPPZ-ai/cappz-sdk/blob/main/docs/OUTFLOW_GUARD.md): the multi-chain outflow guard (XRP Ledger, EVM Safes, Bitcoin Taproot, Solana SPL multisig, Cardano native script or Plutus validator), one budget across chains, EIP-7702 signing filter and delegation exposure, per-block watch and containment
 
 ## SAML sign-in safety
 

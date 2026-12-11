@@ -36,6 +36,13 @@
  *                      All three fetch only public addresses (publicUrl.ts) and offer a free testnet trial until
  *                      CAPPZ_TRIAL_UNTIL (trial.ts): POST <agent>/try, results deleted after 24 hours.
  *
+ *   /agents/outflow-guard        Multi-chain outflow guard (16.10.0, outflow.ts): the node is the guard co-signer for a group of
+ *                      hot wallets on the XRP Ledger, EVM chains, Bitcoin, Solana and Cardano under one owner-signed policy and
+ *                      one combined budget; per-block watch, signed alerts, containment. Pay first per leg. Needs CAPPZ_OUTFLOW_GUARD_SECRET.
+ *   /agents/outflow-watch        Per-block outflow watch (16.10.0): read-only alerts for accounts the node does not guard.
+ *   /agents/delegation-exposure  EIP-7702 delegation, funds in EOAs and risky allowances on EVM addresses (16.10.0). Pay on completion.
+ *                      Ledgers: CAPPZ_LEDGER_RPC_<LEDGER> per ledger (JSON-RPC for EVM and Solana, Esplora for Bitcoin, Koios for Cardano).
+ *
  *   /agents/timestamp  Signed timestamp: a SHA-256 in, a receipt signed with the
  *                      node key out (verifyEdgeTx checks it). Pay on completion.
  *   /agents/webhook    Signed webhook receiver: an endpoint for CAPPZ_WEBHOOK_DAYS
@@ -115,6 +122,8 @@ import { createDeadman, deadmanInputProblem } from './deadmanServer.ts';
 import { createWakeup } from './wakeup.ts';
 import { createSnapshot } from './snapshot.ts';
 import { createMonitor } from './monitor.ts';
+import { createOutflow, endpointEnvName, authEnvName } from './outflow.ts';
+import { LEDGERS } from '../../../src/lib/treasury/outflowGuard/ledgers.ts';
 import { createTrials } from './trial.ts';
 import { nodeAgentCard } from '../../../src/lib/marketplace/nodeAgentCard.ts';
 import sdkPackage from '../../../package.json' with { type: 'json' };
@@ -157,6 +166,13 @@ const WAKEUP_PRICE = Number(env('CAPPZ_WAKEUP_PRICE_XRP', '0.01'));
 const WAKEUP_MAX_DAYS = Number(env('CAPPZ_WAKEUP_MAX_DAYS', '30'));
 const SNAPSHOT_PRICE = Number(env('CAPPZ_SNAPSHOT_PRICE_XRP', '0.05'));
 const MONITOR_PRICE = Number(env('CAPPZ_MONITOR_PRICE_XRP_PER_DAY', '0.05'));
+// 16.10.0 — multi-chain outflow guard, per-block outflow watch, delegation exposure (outflow.ts). Guard keys derive from
+// CAPPZ_OUTFLOW_GUARD_SECRET (unset → the guard is not offered; back it up). Ledgers are offered when CAPPZ_LEDGER_RPC_<LEDGER> is set.
+const OUTFLOW_SECRET = env('CAPPZ_OUTFLOW_GUARD_SECRET');
+const OUTFLOW_PRICES = { guardPerLeg: Number(env('CAPPZ_OUTFLOW_GUARD_PRICE_XRP_PER_LEG', '10')), watchPerLegDay: Number(env('CAPPZ_OUTFLOW_WATCH_PRICE_XRP_PER_LEG_DAY', '0.1')), exposure: Number(env('CAPPZ_DELEGATION_EXPOSURE_PRICE_XRP', '1')) };
+const OUTFLOW_DAYS = Number(env('CAPPZ_OUTFLOW_GUARD_DAYS', '30'));
+const LEDGER_ENDPOINTS = Object.fromEntries(LEDGERS.map((l) => [l.id, env(endpointEnvName(l.id))]).filter(([, v]) => v)) as Record<string, string>;
+const LEDGER_AUTH = Object.fromEntries(LEDGERS.map((l) => [l.id, env(authEnvName(l.id))]).filter(([, v]) => v)) as Record<string, string>;
 const TRIAL_UNTIL = env('CAPPZ_TRIAL_UNTIL');
 const TRIAL_PER_CALLER = Number(env('CAPPZ_TRIAL_PER_CALLER_PER_DAY', '5'));
 const TRIAL_PER_DAY = Number(env('CAPPZ_TRIAL_PER_DAY', '300'));
@@ -729,6 +745,9 @@ setInterval(async () => {
   try { await snapshot.agent.tick(); } catch (e) { console.warn('[agents] snapshot tick:', (e as Error).message); }
   try { await watchLong(wakeup.agent); } catch (e) { console.warn('[agents] wakeup watch:', (e as Error).message); }
   try { await watchLong(monitor.agent); } catch (e) { console.warn('[agents] monitor watch:', (e as Error).message); }
+  for (const [name, a] of Object.entries(outflow.agents)) {
+    try { if (name === 'delegation-exposure') await a.agent.tick(); else await watchLong(a.agent); } catch (e) { console.warn(`[agents] ${name} watch:`, (e as Error).message); }
+  }
   if (Date.now() - lastTrialPurge > 3_600_000) { lastTrialPurge = Date.now(); for (const t of allTrials) await t.purge().catch(() => 0); }
   // Active guard periods: reconcile each vault every 10 minutes (alerts on any outflow the guard did not approve).
   if (GUARD_SECRET) for (const j of (await vaultGuard.jobs().catch(() => [])).filter((j) => j.state === 'working')) {
@@ -777,6 +796,15 @@ const trials = { wakeup: trialsFor('wakeup'), snapshot: trialsFor('snapshot'), m
 const wakeup = await createWakeup({ ...watchDeps, jobDir: `${DATA}/wakeup`, price: WAKEUP_PRICE, maxDays: WAKEUP_MAX_DAYS, trials: trials.wakeup });
 const snapshot = await createSnapshot({ ...watchDeps, jobDir: `${DATA}/snapshot`, price: SNAPSHOT_PRICE, trials: trials.snapshot });
 const monitor = await createMonitor({ ...watchDeps, jobDir: `${DATA}/monitor`, pricePerDay: MONITOR_PRICE, trials: trials.monitor });
+// ─── Agents 13–15 (16.10.0): outflow guard, outflow watch, delegation exposure ─
+const outflow = await createOutflow({
+  network: NETWORK, payTo: PAY_TO, pow: POW, publicBase: PUBLIC_BASE, nodeKeyHex: key.publicKeyHex, dataDir: `${DATA}/outflow`,
+  secret: OUTFLOW_SECRET, prices: OUTFLOW_PRICES, guardDays: OUTFLOW_DAYS, endpoints: LEDGER_ENDPOINTS, auth: LEDGER_AUTH,
+  xrplRpc: (net, method, params) => xrplRpc(net, method, params), ownHosts: OWN_HOSTS,
+  fileJobStore, signed, evidenceFor, verifyHow: VERIFY_HOW, json,
+});
+console.log(`[agents] outflow: ledgers read here: ${outflow.offeredLedgers.join(', ') || 'none'}${OUTFLOW_SECRET ? '' : ' (guard off: set CAPPZ_OUTFLOW_GUARD_SECRET to offer it)'}`);
+setInterval(() => { outflow.tick().catch((e) => console.warn('[agents] outflow tick:', (e as Error).message)); }, 5_000);
 const allTrials = Object.values(trials).filter((t) => t !== null);
 // 16.9.1: trials a restart interrupted carry on (their input is kept beside the result); paid jobs already resume via watchLong.
 { const resumed = (await wakeup.resumeTrials()) + (await monitor.resumeTrials()); if (resumed) console.log(`[agents] resumed ${resumed} free trial(s) interrupted by a restart`); }
@@ -840,6 +868,7 @@ const AGENTS: Record<string, { agent: PaidAgent; howToUse: string; validate: (in
   wakeup: { agent: wakeup.agent, howToUse: wakeup.howToUse, validate: wakeup.validate },
   snapshot: { agent: snapshot.agent, howToUse: snapshot.howToUse, validate: snapshot.validate },
   monitor: { agent: monitor.agent, howToUse: monitor.howToUse, validate: monitor.validate },
+  ...outflow.agents,
   draw: {
     agent: draw,
     howToUse: `cappz-market hire ${PUBLIC_BASE}/draw --input '{"entries":["ann","bob","cy"],"winners":1,"public":true}' --max ${DRAW_PRICE} — or POST /jobs → pay the one stage → GET ${PUBLIC_BASE}/draw/commitments/<jobId> (share it before the draw) → after drawAt GET /jobs/<id>/stages/1/result (free)`,
@@ -858,6 +887,7 @@ const VARS = docVars({
   vaultCheckPrice: VAULT_CHECK_PRICE, vaultGuardPrice: VAULT_GUARD_PRICE, vaultGuardDays: VAULT_GUARD_DAYS,
   keyExposurePrice: KEY_EXPOSURE_PRICE, xmlValidatePrice: XML_VALIDATE_PRICE,
   wakeupPrice: WAKEUP_PRICE, wakeupMaxDays: WAKEUP_MAX_DAYS, snapshotPrice: SNAPSHOT_PRICE, monitorPricePerDay: MONITOR_PRICE,
+  outflowGuardPricePerLeg: OUTFLOW_PRICES.guardPerLeg, outflowGuardDays: OUTFLOW_DAYS, outflowWatchPricePerLegDay: OUTFLOW_PRICES.watchPerLegDay, delegationExposurePrice: OUTFLOW_PRICES.exposure, outflowLedgers: outflow.offeredLedgers,
   trialUntil: NETWORK === 'mainnet' ? '' : TRIAL_UNTIL ?? '', deadmanPrice: DEADMAN_PRICES.year, deadmanMonthPrice: DEADMAN_PRICES.month,
   sealedPricePerGb: SEALED_PRICE, sealedDays: SEALED_SETTINGS.days, sealedGraceDays: SEALED_SETTINGS.graceDays,
   sealedMaxGb: SEALED_SETTINGS.maxGb, sealedMaxObjectMb: SEALED_SETTINGS.maxObjectBytes / 1024 ** 2,
@@ -1014,7 +1044,7 @@ function openapi(): unknown {
   };
 }
 
-const ROUTE = /^\/agents\/(timestamp|webhook|draw|vault-check|vault-guard|key-exposure|sealed-store|xml-validate|deadman|wakeup|snapshot|monitor)(\/agent|\/health|\/jobs|\/jobs\/(job-[0-9a-f]{16})(\/payments|\/retry|\/stages\/(\d+)\/result)?|\/hooks\/(job-[0-9a-f]{16}))?\/?$/;
+const ROUTE = /^\/agents\/(timestamp|webhook|draw|vault-check|vault-guard|key-exposure|sealed-store|xml-validate|deadman|wakeup|snapshot|monitor|outflow-guard|outflow-watch|delegation-exposure)(\/agent|\/health|\/jobs|\/jobs\/(job-[0-9a-f]{16})(\/payments|\/retry|\/stages\/(\d+)\/result)?|\/hooks\/(job-[0-9a-f]{16}))?\/?$/;
 
 async function handle(req: Request): Promise<Response> {
   if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS });
@@ -1074,6 +1104,7 @@ async function handle(req: Request): Promise<Response> {
     const xr = await xmlValidate.route(req, url);
     if (xr) return xr;
   }
+  if (url.pathname.startsWith('/agents/outflow-')) { const r = await outflow.route(req, url); if (r) return r; }
   for (const [prefix, a] of [['/agents/wakeup/', wakeup], ['/agents/snapshot/', snapshot], ['/agents/monitor/', monitor]] as const) {
     if (url.pathname.startsWith(prefix)) { const r = await a.route(req, url); if (r) return r; }
   }

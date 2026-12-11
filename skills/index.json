@@ -275,6 +275,18 @@
       ]
     },
     {
+      "name": "securing-hot-wallets",
+      "description": "Protects exchange, custodian and treasury hot wallets on the XRP Ledger, EVM chains, Bitcoin, Solana and Cardano against a signing-key or signing-infrastructure compromise with the CAPPZ multi-chain outflow guard — an independent co-signer that signs only inside the owners' policy (allowed destinations, per-chain and combined rolling-window caps, next nonce or unspent inputs only, no EIP-7702 delegation, durable nonce or change of control) — plus a per-block outflow watch and an EIP-7702 delegation exposure report. Triages the signing paths, recommends contain → reconcile → guard in shadow → enforce per chain, writes the policy from the owner's numbers (never invented), and responds to guard alerts. Use when asked how to stop a hot wallet drain, after an exchange hack, about EIP-7702 sweepers or pre-signed authorizations, to rate-limit withdrawals across chains, to add a co-signer to Safes, Taproot, Solana or Cardano vaults, or when a guard alert fires.",
+      "path": "skills/securing-hot-wallets",
+      "url": "https://github.com/CAPPZ-ai/cappz-sdk/tree/main/skills/securing-hot-wallets",
+      "raw": "https://raw.githubusercontent.com/CAPPZ-ai/cappz-sdk/main/skills/securing-hot-wallets/SKILL.md",
+      "commands": [],
+      "tools": [],
+      "guides": [
+        "docs/OUTFLOW_GUARD.md"
+      ]
+    },
+    {
       "name": "securing-saml-sso",
       "description": "Assesses a SAML single sign-on weakness or incident (a SaaS or app accepted a forged, replayed, misdirected or cross-tenant SAML login) and chooses between root-cause fixes and CAPPZ safeguards — login reconciliation from two log exports, SAML Guard in front of an SP (single or multi-tenant, built-in signature verification, operator-signed certificate pins, cross-tenant refusal), device-bound sessions — with what each covers, costs and needs; then configures and rolls out the chosen safeguard with the saml-wizard (metadata import, doctor, offline test, shadow, signed enforce). Use when asked about a SAML authentication bypass or CVE, an SSO login nobody issued, hardening a SAML service provider, onboarding customer IdPs to a multi-tenant SaaS, or whether to patch, configure or add a guard.",
       "path": "skills/securing-saml-sso",

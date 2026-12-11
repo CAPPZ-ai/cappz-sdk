@@ -31,6 +31,7 @@ Skills that agents can load to work with CAPPZ. Each folder is one skill: `SKILL
 | [retiring-legacy-apps](retiring-legacy-apps/SKILL.md) | Move a PHP app or a legacy signature check off its old runtime route by route on shadow evidence, with a signed next step from the legacy retirement reviewer (1 XRP) |
 | [securing-control-systems](securing-control-systems/SKILL.md) | Assess a tampered or exposed controller (setpoints, outputs) and choose safeguards — signed constraint envelopes, reconciliation, the Constraint Guard on HTTP, Modbus, BACnet, DNP3, IEC 104, MQTT/Sparkplug or Gremlin — then draft the envelope and roll out the guard; vehicle navigation integrity as advisory |
 | [monitoring-constraints](monitoring-constraints/SKILL.md) | Scheduled constraint reconciliation (orphan changes, breaches, disagreeing sensors, silence), sealed observations and guard alerts, and the response when one fires (constraints-triage) |
+| [securing-hot-wallets](securing-hot-wallets/SKILL.md) | Hot wallets on the XRP Ledger, EVM, Bitcoin, Solana and Cardano against a signing compromise: the multi-chain outflow guard (independent co-signer, per-chain and combined caps, no EIP-7702 delegation), per-block watch, delegation exposure, and incident response |
 
 The tool: [packages/cappz-market](../packages/cappz-market/README.md) — one file (`dist/cappz-market.mjs`, Node 20+), as a CLI or as MCP tools.
 

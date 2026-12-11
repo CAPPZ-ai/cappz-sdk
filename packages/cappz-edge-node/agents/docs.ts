@@ -45,6 +45,13 @@ export interface DocSettings {
   wakeupMaxDays?: number;
   snapshotPrice?: number;
   monitorPricePerDay?: number;
+  /** Outflow guard, watch, delegation exposure (16.10.0); defaults 10 XRP per leg per 30 days, 0.1 XRP per leg-day, 1 XRP. */
+  outflowGuardPricePerLeg?: number;
+  outflowGuardDays?: number;
+  outflowWatchPricePerLegDay?: number;
+  delegationExposurePrice?: number;
+  /** Ledgers this instance reads (ids), for the outflow agents. */
+  outflowLedgers?: string[];
   /** End of the free testnet trial (ISO), '' when none. */
   trialUntil?: string;
   /** The same agents on the other network ('' when there is none). */
@@ -71,6 +78,9 @@ export const DOC_FILES: Readonly<Record<string, { file: string; type: string }>>
   '/wakeup/SKILL.md': { file: 'wakeup.SKILL.md', type: 'text/markdown; charset=utf-8' },
   '/snapshot/SKILL.md': { file: 'snapshot.SKILL.md', type: 'text/markdown; charset=utf-8' },
   '/monitor/SKILL.md': { file: 'monitor.SKILL.md', type: 'text/markdown; charset=utf-8' },
+  '/outflow-guard/SKILL.md': { file: 'outflow-guard.SKILL.md', type: 'text/markdown; charset=utf-8' },
+  '/outflow-watch/SKILL.md': { file: 'outflow-watch.SKILL.md', type: 'text/markdown; charset=utf-8' },
+  '/delegation-exposure/SKILL.md': { file: 'delegation-exposure.SKILL.md', type: 'text/markdown; charset=utf-8' },
   /** A draw's public page (also served at /draw/draws/<jobId> to browsers). */
   '/draw/view': { file: 'draw.html', type: 'text/html; charset=utf-8' },
   '/verify.mjs': { file: 'verify.mjs', type: 'text/javascript; charset=utf-8' },
@@ -92,6 +102,8 @@ export function docVars(s: DocSettings): Record<string, string> {
     SS_PRICE: round(s.sealedPricePerGb ?? 0.025), SS_DAYS: String(s.sealedDays ?? 30), SS_GRACE: String(s.sealedGraceDays ?? 7),
     WU_PRICE: round(s.wakeupPrice ?? 0.01), WU_MAX_DAYS: String(s.wakeupMaxDays ?? 30), SN_PRICE: round(s.snapshotPrice ?? 0.05), MO_PRICE: round(s.monitorPricePerDay ?? 0.05),
     TRIAL: s.trialUntil ? `Free trial (testnet, no wallet, until ${s.trialUntil.slice(0, 10)}): POST the input to the agent's /try (one wake-up within 10 minutes, one page up to 1 MB, or a 30-minute monitor), marked trial, deleted after 24 hours.` : (s.network === 'mainnet' && s.peerBase ? 'A free trial may run on the testnet instance: see its SKILL.md.' : 'No free trial on this instance.'),
+    OG_PRICE: round(s.outflowGuardPricePerLeg ?? 10), OG_DAYS: String(s.outflowGuardDays ?? 30), OW_PRICE: round(s.outflowWatchPricePerLegDay ?? 0.1), DE_PRICE: round(s.delegationExposurePrice ?? 1),
+    LEDGERS: (s.outflowLedgers ?? []).join(', ') || 'none configured on this instance',
     SS_MAX_GB: String(s.sealedMaxGb ?? 50), SS_MAX_OBJECT_MB: String(Math.floor(s.sealedMaxObjectMb ?? 256)),
   };
 }

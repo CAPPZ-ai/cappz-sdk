@@ -12,7 +12,8 @@
     "@cappz/sdk/mesh": "./packages/cappz-sdk/mesh.ts",
     "@cappz/sdk/marketplace": "./packages/cappz-sdk/marketplace.ts",
     "@cappz/sdk/sealed": "./packages/cappz-sdk/sealed.ts",
-    "@cappz/sdk/deadman": "./packages/cappz-sdk/deadman.ts"
+    "@cappz/sdk/deadman": "./packages/cappz-sdk/deadman.ts",
+    "@cappz/sdk/outflow": "./packages/cappz-sdk/outflow.ts"
   },
   "nodeModulesDir": "auto",
   "unstable": [

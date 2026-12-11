@@ -104,7 +104,7 @@ const ALLOWED_FIELDS: Record<GuardedType, readonly string[]> = {
 /** Fields the signer adds; never part of what was approved. */
 const SIGNING_FIELDS = new Set(['SigningPubKey', 'TxnSignature', 'Signers']);
 /** Changes to who controls the account: never a routine outflow. */
-const GOVERNANCE_TYPES = new Set(['SetRegularKey', 'SignerListSet', 'AccountSet', 'AccountDelete', 'DepositPreauth', 'TrustSet', 'TicketCreate', 'DelegateSet']);
+export const XRPL_GOVERNANCE_TYPES = new Set(['SetRegularKey', 'SignerListSet', 'AccountSet', 'AccountDelete', 'DepositPreauth', 'TrustSet', 'TicketCreate', 'DelegateSet']);
 const TF_FULLY_CANONICAL = 0x80000000;
 const TF_PARTIAL_PAYMENT = 0x00020000;
 
@@ -150,15 +150,18 @@ export interface OutflowApproval {
 }
 export type OutflowDecision = { approved: true; approval: OutflowApproval } | { approved: false; reasons: GuardReason[] };
 
-/** Decide whether the guard may co-sign `tx` now. Pure; every reason is returned. */
-export async function evaluateOutflow(policy: OutflowPolicy, ctx: OutflowContext, tx: Record<string, unknown>, now: string): Promise<OutflowDecision> {
+/**
+ * The checks that do not depend on destinations or limits (15.48.0 rules, shared with the multi-chain guard's XRPL
+ * leg): the account, governance and type, extra fields, the next sequence only, flags, expiry and fee.
+ */
+export function xrplStructuralReasons(tx: Record<string, unknown>, o: { account: string; allowedTypes?: GuardedType[]; maxFeeDrops: number; maxLedgerAhead: number }, ctx: { nextSequence: number; currentLedger: number }): GuardReason[] {
   const reasons: GuardReason[] = [];
   const no = (code: string, message: string) => reasons.push({ code, message });
   const type = String(tx.TransactionType ?? '');
-  const allowedTypes = policy.allowedTypes ?? ['Payment'];
+  const allowedTypes = o.allowedTypes ?? ['Payment'];
 
-  if (tx.Account !== policy.account) no('wrong-account', `The transaction is from ${String(tx.Account)}, not the guarded account ${policy.account}.`);
-  if (GOVERNANCE_TYPES.has(type)) no('governance-change', `${type} changes who controls the account or what it holds; it is a governed change, never co-signed as an outflow.`);
+  if (tx.Account !== o.account) no('wrong-account', `The transaction is from ${String(tx.Account)}, not the guarded account ${o.account}.`);
+  if (XRPL_GOVERNANCE_TYPES.has(type)) no('governance-change', `${type} changes who controls the account or what it holds; it is a governed change, never co-signed as an outflow.`);
   else if (!allowedTypes.includes(type as GuardedType)) no('type-not-allowed', `The policy co-signs ${allowedTypes.join(', ')} only, not ${type || 'an untyped transaction'}.`);
 
   const fields = ALLOWED_FIELDS[type as GuardedType];
@@ -175,9 +178,17 @@ export async function evaluateOutflow(policy: OutflowPolicy, ctx: OutflowContext
 
   const lls = Number(tx.LastLedgerSequence ?? 0);
   if (!lls) no('no-expiry', 'Without LastLedgerSequence a signed transaction stays valid indefinitely.');
-  else if (lls > ctx.currentLedger + policy.maxLedgerAhead) no('expiry-too-far', `LastLedgerSequence ${lls} is more than ${policy.maxLedgerAhead} ledgers ahead of ${ctx.currentLedger}.`);
+  else if (lls > ctx.currentLedger + o.maxLedgerAhead) no('expiry-too-far', `LastLedgerSequence ${lls} is more than ${o.maxLedgerAhead} ledgers ahead of ${ctx.currentLedger}.`);
   const fee = Number(tx.Fee ?? NaN);
-  if (!Number.isFinite(fee) || fee > policy.maxFeeDrops) no('fee-over-cap', `Fee ${String(tx.Fee)} drops is over the cap of ${policy.maxFeeDrops}.`);
+  if (!Number.isFinite(fee) || fee > o.maxFeeDrops) no('fee-over-cap', `Fee ${String(tx.Fee)} drops is over the cap of ${o.maxFeeDrops}.`);
+  return reasons;
+}
+
+/** Decide whether the guard may co-sign `tx` now. Pure; every reason is returned. */
+export async function evaluateOutflow(policy: OutflowPolicy, ctx: OutflowContext, tx: Record<string, unknown>, now: string): Promise<OutflowDecision> {
+  const reasons: GuardReason[] = xrplStructuralReasons(tx, policy, ctx);
+  const no = (code: string, message: string) => reasons.push({ code, message });
+  const lls = Number(tx.LastLedgerSequence ?? 0);
 
   const dest = String(tx.Destination ?? '');
   const tag = tx.DestinationTag === undefined ? undefined : Number(tx.DestinationTag);
@@ -314,6 +325,17 @@ export function checkSignerSetup(policy: Pick<OutflowPolicy, 'account' | 'guard'
   return { state: blocking ? 'guard-bypassable' : 'guard-load-bearing', findings: f };
 }
 
+/** The ledger's account_info (with signer_lists) → the setup checkSignerSetup reads. */
+export function setupFromAccountInfoRow(r: { account_data?: { Flags?: number; RegularKey?: string; signer_lists?: SignerListRow[] }; signer_lists?: SignerListRow[] }): SignerSetup {
+  const list = (r.signer_lists ?? r.account_data?.signer_lists ?? [])[0];
+  return {
+    flags: Number(r.account_data?.Flags ?? 0),
+    regularKey: r.account_data?.RegularKey,
+    signerList: list ? { quorum: list.SignerQuorum, entries: list.SignerEntries.map((e) => ({ account: e.SignerEntry.Account, weight: e.SignerEntry.SignerWeight })) } : undefined,
+  };
+}
+interface SignerListRow { SignerQuorum: number; SignerEntries: Array<{ SignerEntry: { Account: string; SignerWeight: number } }> }
+
 // ── Reconciliation ───────────────────────────────────────────────────────────
 
 export interface ValidatedTx { hash: string; tx: Record<string, unknown>; result: string; closeTime: string; delivered?: LedgerAmount }
@@ -340,7 +362,7 @@ export async function reconcileOutflows(policy: OutflowPolicy, approvals: Outflo
     else if (matched) {
       findings.push({ ...base, state: 'matched', message: `${type} matches a recorded approval.` });
       if (amount && (type === 'Payment' || type === 'EscrowCreate')) spent.push({ at: v.closeTime, asset: assetKey(amount), amount: valueOf(amount) });
-    } else if (GOVERNANCE_TYPES.has(type)) findings.push({ ...base, state: 'governance-change', message: `${type} changed the account's control or settings without a recorded approval; confirm it was a governed change.` });
+    } else if (XRPL_GOVERNANCE_TYPES.has(type)) findings.push({ ...base, state: 'governance-change', message: `${type} changed the account's control or settings without a recorded approval; confirm it was a governed change.` });
     else {
       findings.push({ ...base, state: 'unapproved', message: `${type} left the vault without a guard approval: the guard is not load-bearing, or a guard key leaked.` });
       if (amount) spent.push({ at: v.closeTime, asset: assetKey(amount), amount: valueOf(amount) });

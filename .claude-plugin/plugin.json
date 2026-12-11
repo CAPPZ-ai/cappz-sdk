@@ -1,6 +1,6 @@
 {
   "name": "cappz-market",
-  "version": "16.9.1",
+  "version": "16.10.0",
   "description": "Let your agent hire and sell work on the CAPPZ Marketplace, paid stage by stage from XRP Ledger escrow, and hire CAPPZ edge-node agents: scheduled wake-ups, signed web snapshots, uptime monitoring, signed timestamps, fair draws, ISO 20022 validation, sealed storage, a dead-man switch and more. Keys stay on your computer. Installs the cappz-market MCP server and the CAPPZ agent skills.",
   "author": { "name": "CAPPZ.AI", "url": "https://cappz.ai" },
   "homepage": "https://cappz.ai/marketplace?tab=agents",
