@@ -54,6 +54,8 @@ export interface AccountRead {
   allowances: AllowanceRead[] | null;
   /** Every read for the account finished and covered the whole range. */
   complete: boolean;
+  /** 16.10.2: why the allowance scan did not finish (the endpoint refused it, the range was capped), when it did not. */
+  allowanceProblem?: string;
 }
 
 export interface DelegationExposureInput {
@@ -98,10 +100,13 @@ export async function delegationExposure(input: DelegationExposureInput): Promis
     const risky = (r?.allowances ?? []).filter((a) => !allowed.has(a.spender.toLowerCase()) && BigInt(a.amount) > 0n && !(a.via === 'permit2' && a.expiration !== undefined && a.expiration !== 0 && a.expiration < nowSec));
     for (const a of risky) reasons.push(`${a.spender} may spend ${a.amount} of ${a.token} (${a.via === 'permit2' ? 'Permit2' : 'ERC-20 allowance'}) without any signature from this account.`);
     const base = { address, nonce: r?.nonce ?? null, balanceWei: r?.balanceWei ?? null, riskyAllowances: risky };
-    if (!r || !r.complete || r.code === null || r.nonce === null || r.balanceWei === null || r.allowances === null) {
-      accounts.push({ ...base, state: 'unknown', delegate: delegateOf(r?.code), reasons: ['The read was incomplete or failed: not known to be safe.', ...reasons] });
+    if (!r || r.code === null || r.nonce === null || r.balanceWei === null) {
+      accounts.push({ ...base, state: 'unknown', delegate: delegateOf(r?.code), reasons: ['The account could not be read: not known to be safe.', ...reasons] });
       continue;
     }
+    // 16.10.2: delegation and funds are read on their own; a refused or capped allowance scan withholds only "clear".
+    const allowancesKnown = r.allowances !== null && r.complete;
+    if (!allowancesKnown) reasons.push(`Token allowances were not fully read (${r.allowanceProblem ?? 'the read was incomplete'}): spenders may exist that this report does not show.`);
     const code = r.code.toLowerCase();
     const delegate = delegateOf(code);
     const balance = BigInt(r.balanceWei);
@@ -118,6 +123,7 @@ export async function delegationExposure(input: DelegationExposureInput): Promis
       state = 'funds-in-eoa';
       reasons.unshift(`${balance} wei in an EOA: its key can never be disabled and one EIP-7702 authorization installs code, so it cannot be guarded. Move it to a guarded Safe.`);
     } else state = 'none';
+    if (!allowancesKnown && (state === 'none' || state === 'contract')) { accounts.push({ ...base, state: 'unknown', delegate, reasons: ['Nothing exposed was found, but the read was incomplete: not known to be safe.', ...reasons] }); continue; }
     accounts.push({ ...base, state, delegate, reasons });
   }
   const exposed = accounts.some((a) => a.state === 'delegated-unknown-target' || a.state === 'funds-in-eoa' || a.riskyAllowances.length || (a.state === 'delegated' && BigInt(a.balanceWei ?? '0') > 0n));
@@ -142,6 +148,11 @@ export interface ReadExposureOptions {
   maxBlocks?: number;
   /** Blocks per eth_getLogs request (default 2000). */
   chunk?: number;
+  /**
+   * 16.10.2: token contracts to scan for ERC-20 approvals. Given, approvals are read token by token (a log filter
+   * with an address, which public endpoints serve); omitted, one scan across all tokens, which many refuse.
+   */
+  tokens?: string[];
 }
 
 /** Read code, nonce, balance and live allowances (ERC-20 and Permit2) for each address. */
@@ -150,6 +161,7 @@ export async function readDelegationExposure(rpc: EthRpc, o: ReadExposureOptions
   const latest = o.toBlock ?? hexNum(await rpc<string>('eth_blockNumber', []));
   const end = o.maxBlocks !== undefined ? Math.min(latest, o.fromBlock + Math.max(1, o.maxBlocks) - 1) : latest;
   const capped = end < latest;
+  const tokens = (o.tokens ?? []).map((t) => normAddress(t)).filter((t): t is string => !!t);
   const out: Record<string, AccountRead> = {};
   for (const raw of o.addresses) {
     const address = normAddress(raw);
@@ -160,12 +172,16 @@ export async function readDelegationExposure(rpc: EthRpc, o: ReadExposureOptions
       read.code = (await rpc<string>('eth_getCode', [address, 'latest'])) || '0x';
       read.nonce = hexNum(await rpc<string>('eth_getTransactionCount', [address, 'latest']));
       read.balanceWei = BigInt(await rpc<string>('eth_getBalance', [address, 'latest'])).toString();
+    } catch {
+      continue; // nothing known about this account: unknown
+    }
+    try {
       const owner = addressTopic(address);
       const erc20 = new Map<string, { token: string; spender: string }>();
       const p2 = new Map<string, { token: string; spender: string }>();
       for (let from = o.fromBlock; from <= end; from += chunk) {
         const range = { fromBlock: qty(from), toBlock: qty(Math.min(end, from + chunk - 1)) };
-        for (const l of await rpc<RpcLog[]>('eth_getLogs', [{ ...range, topics: [APPROVAL_TOPIC, owner] }])) {
+        for (const l of await rpc<RpcLog[]>('eth_getLogs', [{ ...range, ...(tokens.length ? { address: tokens } : {}), topics: [APPROVAL_TOPIC, owner] }])) {
           // ERC-20 Approval has 3 topics; ERC-721 indexes the token id as a 4th.
           if (l.removed || l.topics.length !== 3) continue;
           const token = l.address.toLowerCase(); const spender = wordToAddress(hexToBytes(l.topics[2]));
@@ -192,8 +208,10 @@ export async function readDelegationExposure(rpc: EthRpc, o: ReadExposureOptions
       }
       read.allowances = allowances;
       read.complete = !capped;
-    } catch {
+      if (capped) read.allowanceProblem = `approvals searched up to block ${end} of ${latest}`;
+    } catch (e) {
       read.complete = false;
+      read.allowanceProblem = `the endpoint refused or failed the approval scan: ${String((e as Error)?.message ?? e).slice(0, 160)}`;
     }
   }
   return out;

@@ -45,6 +45,45 @@ describe('delegation exposure — the report', () => {
     const again = await delegationExposure({ ...base, reads: { [A('01')]: read({ code: `0xef0100${GOOD_IMPL.slice(2)}` }) } });
     expect(again.reportHash).toBe(clear.reportHash);
   });
+  it('16.10.2: a refused allowance scan keeps the delegation and funds findings and withholds only clear', async () => {
+    const r = await delegationExposure({
+      ledger: 'evm/11155111', chainId: 11155111, now: NOW, knownDelegates: [GOOD_IMPL],
+      addresses: [A('01'), A('02'), A('03')],
+      reads: {
+        [A('01')]: read({ code: `0xef0100${BAD_IMPL.slice(2)}`, allowances: null, complete: false, allowanceProblem: 'the endpoint refused the approval scan' }),
+        [A('02')]: read({ balanceWei: '7', allowances: null, complete: false, allowanceProblem: 'the endpoint refused the approval scan' }),
+        [A('03')]: read({ allowances: null, complete: false, allowanceProblem: 'the endpoint refused the approval scan' }),
+      },
+    });
+    expect(r.accounts.map((a) => a.state)).toEqual(['delegated-unknown-target', 'funds-in-eoa', 'unknown']);
+    expect(r.accounts[0].reasons.some((x) => /endpoint refused/.test(x))).toBe(true);
+    expect(r.accounts[2].reasons[0]).toMatch(/not known to be safe/);
+    expect(r.posture).toBe('exposed');
+    const quiet = await delegationExposure({ ledger: 'evm/1', chainId: 1, now: NOW, addresses: [A('03')], reads: { [A('03')]: read({ allowances: null, complete: false }) } });
+    expect(quiet.posture).toBe('unknown');
+  });
+  it('16.10.2: the reader keeps code, nonce and balance when the approval scan is refused, and scans by token when given tokens', async () => {
+    const calls: Array<Record<string, unknown>> = [];
+    const rpc = async (method: string, params: unknown[]): Promise<never> => {
+      if (method === 'eth_blockNumber') return '0x2710' as never;
+      if (method === 'eth_getCode') return '0x' as never;
+      if (method === 'eth_getTransactionCount') return '0x3' as never;
+      if (method === 'eth_getBalance') return '0x10' as never;
+      if (method === 'eth_getLogs') {
+        const f = params[0] as Record<string, unknown>; calls.push(f);
+        if (!f.address) throw new Error('Please specify an address in your request');
+        return [] as never;
+      }
+      throw new Error(method);
+    };
+    const refused = await readDelegationExposure(rpc as never, { addresses: [A('04')], fromBlock: 9000, toBlock: 10000 });
+    expect(refused[A('04')]).toMatchObject({ code: '0x', nonce: 3, balanceWei: '16', allowances: null, complete: false });
+    expect(refused[A('04')].allowanceProblem).toMatch(/specify an address/);
+    calls.length = 0;
+    const byToken = await readDelegationExposure(rpc as never, { addresses: [A('04')], fromBlock: 9000, toBlock: 10000, tokens: [TOKEN] });
+    expect(byToken[A('04')]).toMatchObject({ allowances: [], complete: true });
+    expect(calls.every((c) => c.address !== undefined)).toBe(true);
+  });
   it('an expired Permit2 allowance is not risky; a live one is', async () => {
     const exp = Math.floor(Date.parse(NOW) / 1000);
     const r = await delegationExposure({ ledger: 'evm/1', chainId: 1, now: NOW, addresses: [A('01')], reads: { [A('01')]: read({ allowances: [

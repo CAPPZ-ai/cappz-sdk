@@ -173,7 +173,7 @@ function legWatcher(dir: string) {
 export interface GuardInput { policy: SignedGroupPolicy; history?: SignedGroupPolicy[]; alertUrl?: string; label?: string }
 export interface WatchLegInput { id: string; ledger: string; account: string; destinations?: OutflowLeg['destinations']; limits?: OutflowLeg['limits']; setup?: Record<string, unknown> }
 export interface WatchInput { legs: WatchLegInput[]; days?: number; windowHours?: number; alertUrl?: string; feedKey?: string; label?: string }
-export interface ExposureInput { ledger: string; addresses: string[]; knownDelegates?: string[]; allowedSpenders?: string[]; blocks?: number }
+export interface ExposureInput { ledger: string; addresses: string[]; knownDelegates?: string[]; allowedSpenders?: string[]; blocks?: number; /** 16.10.2: token contracts whose approvals to read (served by public endpoints). */ tokens?: string[] }
 
 export async function createOutflow(d: OutflowDeps) {
   const now = d.now ?? Date.now;
@@ -508,7 +508,7 @@ export async function createOutflow(d: OutflowDeps) {
     const x = i as ExposureInput;
     if (!x || typeof x.ledger !== 'string' || !evmOffered.includes(x.ledger)) return `input.ledger: one of ${evmOffered.join(', ') || '(no EVM endpoint configured on this node)'}.`;
     if (!Array.isArray(x.addresses) || x.addresses.length < 1 || x.addresses.length > 20 || x.addresses.some((a) => typeof a !== 'string' || !/^0x[0-9a-fA-F]{40}$/.test(a))) return 'input.addresses: 1 to 20 EVM addresses.';
-    for (const k of ['knownDelegates', 'allowedSpenders'] as const) if (x[k] !== undefined && (!Array.isArray(x[k]) || x[k]!.length > 50 || x[k]!.some((a) => !/^0x[0-9a-fA-F]{40}$/.test(String(a))))) return `input.${k}: up to 50 EVM addresses.`;
+    for (const k of ['knownDelegates', 'allowedSpenders', 'tokens'] as const) if (x[k] !== undefined && (!Array.isArray(x[k]) || x[k]!.length > 50 || x[k]!.some((a) => !/^0x[0-9a-fA-F]{40}$/.test(String(a))))) return `input.${k}: up to 50 EVM addresses.`;
     if (x.blocks !== undefined && (!Number.isInteger(x.blocks) || x.blocks < 100 || x.blocks > 500_000)) return 'input.blocks: how far back to look for token approvals, 100 to 500000 blocks (default 50000).';
     return null;
   }
@@ -533,9 +533,9 @@ export async function createOutflow(d: OutflowDeps) {
       };
       const latest = Number(BigInt(await rpc<string>('eth_blockNumber', [])));
       const blocks = x.blocks ?? 50_000;
-      const reads = await readDelegationExposure(rpc as never, { addresses: x.addresses, fromBlock: Math.max(0, latest - blocks), toBlock: latest, maxBlocks: blocks });
+      const reads = await readDelegationExposure(rpc as never, { addresses: x.addresses, fromBlock: Math.max(0, latest - blocks + 1), toBlock: latest, maxBlocks: blocks /* exactly `blocks` blocks ending at latest (16.10.2: was one too many, so every read counted as capped) */, ...(x.tokens?.length ? { tokens: x.tokens } : {}) });
       const result = await delegationExposure({ ledger: ledger.id, chainId: ledger.chainId!, addresses: x.addresses, knownDelegates: x.knownDelegates, allowedSpenders: x.allowedSpenders, reads: reads as never, now: new Date(now()).toISOString() });
-      const report = await d.signed('DelegationExposureChecked', `${d.pow}/delegation-exposure/${jobId}`, { jobId, ledger: ledger.id, posture: (result as { posture?: unknown }).posture ?? null, reportHash: (result as { reportHash?: unknown }).reportHash ?? null, accounts: ((result as { accounts?: Array<{ address: string; state: string }> }).accounts ?? []).map((a) => ({ address: a.address, state: a.state })), blocksScanned: blocks });
+      const report = await d.signed('DelegationExposureChecked', `${d.pow}/delegation-exposure/${jobId}`, { jobId, ledger: ledger.id, posture: (result as { posture?: unknown }).posture ?? null, reportHash: (result as { reportHash?: unknown }).reportHash ?? null, accounts: result.accounts.map((a) => ({ address: a.address, state: a.state, delegate: a.delegate, balanceWei: a.balanceWei, riskyAllowances: a.riskyAllowances, reasons: a.reasons })), blocksScanned: blocks, tokensScanned: x.tokens?.length ? x.tokens.map((t) => t.toLowerCase()) : 'all (one scan; some endpoints refuse it)' });
       return { report, details: result, ...d.evidenceFor([report.payload.signerDeclaration]), verify: d.verifyHow };
     },
   });

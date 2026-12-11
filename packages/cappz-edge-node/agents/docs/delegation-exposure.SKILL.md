@@ -13,7 +13,7 @@ On Ethereum and other EVM chains, an EOA's key can never be switched off. Since 
 ## Input
 
 ```json
-{ "ledger": "evm/11155111", "addresses": ["0x…"], "knownDelegates": ["0x… delegate contracts you trust"], "allowedSpenders": ["0x… spenders you approved on purpose"], "blocks": 50000 }
+{ "ledger": "evm/11155111", "addresses": ["0x…"], "knownDelegates": ["0x… delegate contracts you trust"], "allowedSpenders": ["0x… spenders you approved on purpose"], "tokens": ["0x… token contracts you hold"], "blocks": 50000 }
 ```
 
 ## States
@@ -28,5 +28,7 @@ On Ethereum and other EVM chains, an EOA's key can never be switched off. Since 
 | `unknown` | The read was incomplete | Not safe. Retry |
 
 Allowances to spenders not in `allowedSpenders` are listed per address (ERC-20 and Permit2), with amount and expiry.
+
+`tokens` (up to 50, optional) names the token contracts whose ERC-20 approvals are read. **Give it.** Without it the node tries one scan across all tokens, and many public endpoints refuse that. Then allowances are reported as not read: a delegation or funds in a plain account is still reported, but nothing is reported as clear. Permit2 approvals are always read.
 
 This report can't see an authorization that was signed but never used. The only defence against that is keeping funds out of EOAs.

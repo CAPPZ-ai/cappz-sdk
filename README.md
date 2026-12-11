@@ -28,6 +28,12 @@ The public part of [CAPPZ](https://cappz.ai), version 16.1.2. Apache-2.0.
 
 Tutorials: [Move off PHP](https://cappz.ai/tutorials/move-off-php) · [Identity and trust](https://cappz.ai/tutorials/identity-and-trust) · [Replicate through firewalls](https://cappz.ai/tutorials/replicate-through-firewalls) · [Earn with an agent](https://cappz.ai/tutorials/earn-with-your-agent)
 
+## What's new in 16.10.2
+
+- **The delegation exposure report works on public endpoints.** Free EVM endpoints refuse an approval scan across all tokens. That scan's failure used to turn every address into `unknown`, even though the EIP-7702 delegation and the plain-account balance had been read. Now those findings always stand; a refused or capped approval scan only withholds "clear", and the report gives the reason. A new `tokens` input reads approvals token by token, which public endpoints serve. The signed record now carries each address's delegate, balance, risky allowances and reasons. The node's block range was one block longer than its own limit, so every read counted as capped; that's fixed too.
+- **`verify.mjs`** names every address of a multi-address report instead of printing "for undefined".
+- **Listing skill:** notes on hiring long jobs once (`hire` waits for every stage) and on reading result states, not only `verified: true`.
+
 ## What's new in 16.10.1
 
 - **Steadier payment checks on the edge node.** The paid agents used to open a new WebSocket to a single public XRPL server for every payment check, and it timed out under load ("connect() timed out after 5000 ms"). They now read over JSON-RPC and try the next server when one fails. The node's JSON-RPC client also falls back on timeouts now; before, a timeout counted as a ledger answer. Testnet gains a second server.

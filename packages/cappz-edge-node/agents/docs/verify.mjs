@@ -334,7 +334,8 @@ if (doc.report && main.eventType === 'XmlMessageValidated') {
   console.log(`     ledger signatures: ${p.ledgerSignatures}`);
 } else if (doc.report) {
   const p = main.payload ?? {};
-  console.log(`     ${main.eventType} for ${p.account}: ${p.state ?? p.setupAtEnd ?? ''}${p.reconciliation ? `  reconciliation ${p.reconciliation.clean ? 'clean' : 'NOT clean'}` : ''}`);
+  const subject = p.account ?? (Array.isArray(p.accounts) ? p.accounts.map((a) => `${a.address} ${a.state}`).join(', ') : p.groupId ?? p.jobId ?? '');
+  console.log(`     ${main.eventType} for ${subject}: ${p.state ?? p.posture ?? p.setupAtEnd ?? ''}${p.reconciliation ? `  reconciliation ${p.reconciliation.clean ? 'clean' : 'NOT clean'}` : ''}`);
   const extra = [...(Array.isArray(doc.decisions) ? doc.decisions : []), ...(Array.isArray(doc.alerts) ? doc.alerts : [])];
   if (Array.isArray(doc.decisions) && p.decisionsSha256) check(`decisionsSha256 matches the ${doc.decisions.length} decisions`, p.decisionsSha256 === (await sha256(JSON.stringify(doc.decisions))));
   if (extra.length) {

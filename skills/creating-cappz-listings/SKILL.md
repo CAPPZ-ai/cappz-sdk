@@ -87,6 +87,10 @@ cappz-market sell --network mainnet --title "…" … --endpoint https://node.ex
 
 Read the result for what the act of buying changes. (Learned listing the key-exposure check: the report was made before payment, so it showed the paying account as never having signed, and the payment itself then exposed that key. The listing and the agent's skill now tell buyers to pay from another account.)
 
+Learned listing the outflow agents (16.10):
+- **Long jobs.** `hire` waits for every stage and prints its JSON only at the end. A guard or watch only reports when its period ends, so for those, give the command a timeout. Then find the job from the payment memo (`job-…:0` on the buyer's payment) and check it with the agent's free status route. `hire` also saves results under `./cappz-results/`, so run it from a scratch folder, never inside a repository.
+- **Free public endpoints.** These can refuse queries a report depends on. For example, free EVM endpoints refuse `eth_getLogs` without a contract address. Hire once against the node's real endpoints, and read the states in the result, not only `verified: true`: a signed report full of `unknown` is valid but worth nothing to the buyer.
+
 ## Rules
 
 - **Exists, tested, then listed:** in that order, every time.
