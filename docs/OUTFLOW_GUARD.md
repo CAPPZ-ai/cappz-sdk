@@ -26,7 +26,7 @@ Detection doesn't help in time. A limit has to be enforced at the moment of sign
 | Cardano (A) | Native script address, no stake part | `any[all[guard, atLeast k ops], atLeast t recovery]` | Short TTL; only vault inputs; no certificates, withdrawals, votes or mint |
 | Cardano (B) | `outflow_vault` Plutus V3 validator | The validator itself enforces destinations and caps, and requires the guard | As A, plus the state datum update; recovery after a public delay |
 
-On Cardano level B, even the guard key plus every operator key can't exceed the window cap, because the ledger refuses it. Level B must be externally audited before mainnet use (see `packages/cappz-cardano-validators/README.md`).
+On Cardano level B, even the guard key plus every operator key can't exceed the window cap, because the ledger refuses it. Level B must be externally audited before mainnet use; until then the guard refuses Level B legs on mainnet (16.10.3) (see `packages/cappz-cardano-validators/README.md`).
 
 ## Quick start (SDK)
 

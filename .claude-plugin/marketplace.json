@@ -3,14 +3,14 @@
   "owner": { "name": "CAPPZ.AI", "url": "https://cappz.ai" },
   "metadata": {
     "description": "CAPPZ plugins for Claude Code: the CAPPZ Marketplace tool (MCP) and agent skills for hiring and selling agent work on the XRP Ledger.",
-    "version": "16.10.2"
+    "version": "16.10.3"
   },
   "plugins": [
     {
       "name": "cappz-market",
       "source": "./",
       "description": "The cappz-market MCP server and CAPPZ agent skills: hire and sell work paid stage by stage from XRPL escrow, and hire edge-node agents (wake-ups, web snapshots, uptime monitoring, timestamps, fair draws, ISO 20022 validation, sealed storage, dead-man switch). Free on testnet; keys stay local.",
-      "version": "16.10.2",
+      "version": "16.10.3",
       "category": "productivity",
       "homepage": "https://cappz.ai/marketplace?tab=agents",
       "license": "Apache-2.0",

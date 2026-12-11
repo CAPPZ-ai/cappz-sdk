@@ -139,6 +139,8 @@ export const cardanoAdapter: OutflowAdapter = {
       return levelAProblem(s);
     }
     if (s?.level === 'B') {
+      // 16.10.3: the outflow_vault validator is unaudited; it guards test networks only until an independent audit.
+      if (ledger.tier === 'value') return 'Level B (the outflow_vault Plutus validator) is unaudited and allowed on test networks only; use a Level A native-script vault on mainnet.';
       if (!acct.scriptPayment) return 'a Level B vault address has a script payment credential.';
       if (typeof s.scriptCbor !== 'string' || !/^(?:[0-9a-f]{2})+$/.test(s.scriptCbor)) return 'setup.scriptCbor: the applied validator (hex).';
       try { compiledCodeOf(s.scriptCbor); } catch (e) { return (e as Error).message; }

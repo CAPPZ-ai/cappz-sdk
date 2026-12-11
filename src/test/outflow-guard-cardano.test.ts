@@ -351,3 +351,13 @@ describe('cardano — reconciliation from a Koios-compatible API', () => {
     expect(read.head).toBe(5);
   });
 });
+
+describe('16.10.3: Level B stays on test networks', () => {
+  it('refuses a Level B leg on Cardano mainnet', async () => {
+    const { cardanoAdapter } = await import('../lib/treasury/outflowGuard/adapters/cardano');
+    const { ledgerById } = await import('../lib/treasury/outflowGuard/ledgers');
+    const leg = { id: 'b', ledger: 'cardano/mainnet', account: 'addr1w8phkx6acpnf78fuvxn0mkew3l0fd058hzquvz7w36x4gtcyjy7wx', destinations: [], limits: [], maxFee: '1000000', maxValidityAhead: 600, setup: { level: 'B' } };
+    expect(cardanoAdapter.legProblem(leg as never, ledgerById('cardano/mainnet')!)).toMatch(/unaudited/);
+  });
+});
+

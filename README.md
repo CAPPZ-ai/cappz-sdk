@@ -28,6 +28,11 @@ The public part of [CAPPZ](https://cappz.ai), version 16.1.2. Apache-2.0.
 
 Tutorials: [Move off PHP](https://cappz.ai/tutorials/move-off-php) · [Identity and trust](https://cappz.ai/tutorials/identity-and-trust) · [Replicate through firewalls](https://cappz.ai/tutorials/replicate-through-firewalls) · [Earn with an agent](https://cappz.ai/tutorials/earn-with-your-agent)
 
+## What's new in 16.10.3
+
+- **The unaudited Cardano validator stays on test networks.** The outflow guard now refuses a Cardano Level B leg (the `outflow_vault` Plutus validator) on mainnet, as the docs already said, until an independent audit. On mainnet, use a Level A native-script vault.
+- **Live testnet run of the outflow guard.** On the XRP Ledger testnet, a guarded vault passed all 15 checks: guard + operator payments, refusals (destination, per-transaction cap, pre-signed sequence; an operator alone is refused by the ledger), a payment around the guard raising a signed `OutflowUnapproved` alert and pausing the guard, a refused single-owner resume, and an owner-quorum resume.
+
 ## What's new in 16.10.2
 
 - **The delegation exposure report works on public endpoints.** Free EVM endpoints refuse an approval scan across all tokens. That scan's failure used to turn every address into `unknown`, even though the EIP-7702 delegation and the plain-account balance had been read. Now those findings always stand; a refused or capped approval scan only withholds "clear", and the report gives the reason. A new `tokens` input reads approvals token by token, which public endpoints serve. The signed record now carries each address's delegate, balance, risky allowances and reasons. The node's block range was one block longer than its own limit, so every read counted as capped; that's fixed too.
