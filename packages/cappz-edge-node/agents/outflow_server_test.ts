@@ -138,4 +138,20 @@ Deno.test({ name: 'outflow guard: setup, co-sign, refuse, watch, alert, contain,
   const after = await (await post(`/agents/outflow-guard/cosign/${g}`, { leg: 'xrpl-hot', unsigned: pay({ Amount: '1000000' }) })).json() as { approved: boolean };
   ok(after.approved, `resumed: 1 XRP fits (35 + 40 stolen + 1 of 80): ${JSON.stringify(after)}`);
   await refuse(pay({ Amount: '6000000', Sequence: sequence + 1 }), 'sequence-gap', 'the next sequence only');
+
+  // 7. (16.14.1) An unclean stop left the saved watch state zero-filled: the file is set aside, watching restarts from the
+  // current block, and the gap is raised once (signed), instead of the watch failing every tick.
+  const statePath = `${dir}/groups/${g}/watch-state.json`;
+  await Deno.writeFile(statePath, new Uint8Array(64));
+  const warned: string[] = []; const warn = console.warn; console.warn = (m: string) => { warned.push(String(m)); };
+  try {
+    current = 1011; now += 6000; await of.tick(); await new Promise((r) => setTimeout(r, 200));
+    current = 1013; now += 6000; await of.tick(); await new Promise((r) => setTimeout(r, 200));
+  } finally { console.warn = warn; }
+  st = await (await route(`/agents/outflow-guard/status/${g}`)).json() as Status;
+  const gapsRaised = st.alerts.filter((a) => a.eventType === 'OutflowWatchGap' && JSON.stringify(a).includes('damaged'));
+  eq(gapsRaised.length, 1, 'one signed gap for the damaged state');
+  ok([...Deno.readDirSync(`${dir}/groups/${g}`)].some((e) => e.name.startsWith('watch-state.json.damaged-')), 'the damaged file is kept aside');
+  ok(JSON.parse(Deno.readTextFileSync(statePath)).cursor['xrpl-hot'] >= 1011, 'watching resumed from the current block');
+  ok(!warned.some((m) => m.includes('is not valid JSON')), `no parser error loop: ${warned.join(' | ')}`);
 } });

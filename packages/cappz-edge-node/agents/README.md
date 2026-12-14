@@ -221,6 +221,30 @@ handle_path /testnet/* {
 
 Settings (env file): `CAPPZ_AGENT_PAYTO` (public payout address, required; it must be activated on that network), `CAPPZ_AGENT_NETWORK`, `CAPPZ_AGENT_PORT`, `CAPPZ_AGENT_PUBLIC_BASE`, `CAPPZ_AGENT_PEER_BASE`, `CAPPZ_AGENT_DATA` (required, one folder per network), `CAPPZ_TIMESTAMP_PRICE_XRP`, `CAPPZ_WEBHOOK_PRICE_XRP`, `CAPPZ_WEBHOOK_DAYS`, `CAPPZ_XSD_DIR`, `CAPPZ_XML_VALIDATE_PRICE_XRP`. Docs templates are re-read on every request, so wording changes need no restart. Settings changes need the launcher restarted.
 
+## The marketplace connector for anyone (16.14.0)
+
+A node can also serve the CAPPZ Marketplace's keyless MCP connector, the same code as `https://check.cappz.ai/mcp`, so anyone can add `https://<your-host>/mcp` to claude.ai, ChatGPT or another chat app. It loads no session, wallet or key, and nothing it serves can sign, publish or move money: every action is a handoff link the person confirms on cappz.ai. It reads the public market from the marketplace's discovery document, once a minute at most.
+
+1. Start it (Node.js 20 or newer): `npx -y @cappz/market@16.14.0 connector --port 8766` (listens on 127.0.0.1). For a Startup shortcut: `cmd.exe /c npx -y @cappz/market@16.14.0 connector --port 8766`.
+2. Optional, to sign reputation attestations: set `CAPPZ_CONNECTOR_SIGNING_SEED` to 64 hex characters of a fresh Ed25519 seed (never a wallet seed; back it up). Its public key is shown at `GET /health`. Without it, `market_reputation` says this server signs none.
+3. Publish it with Caddy:
+
+```
+handle /mcp {
+	reverse_proxy 127.0.0.1:8766
+}
+handle /mainnet/market* {
+	reverse_proxy 127.0.0.1:8766
+}
+handle /testnet/market* {
+	reverse_proxy 127.0.0.1:8766
+}
+```
+
+Put these before the `handle_path /testnet/*` block so `/testnet/market` reaches the connector. Check it with `curl -s -X POST https://<your-host>/mcp -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'` (8 tools) and `https://<your-host>/testnet/market?q=agent&format=text`.
+
+To act with keys from a chat app, run `cappz-market mcp --http` instead (token-guarded, on another port and path): see the [cappz-market README](../../cappz-market/README.md).
+
 ## Limits and behaviour
 
 - Listens on 127.0.0.1 only and holds no seed: buyers pay the payout address with each stage's destination tag. Payments are matched on the validated ledger every 15 s, or at once via `POST …/payments`.

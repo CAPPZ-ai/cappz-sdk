@@ -18,6 +18,7 @@ import { fileURLToPath } from 'node:url';
 import { COMMANDS, commandOf, type Command } from './commands';
 import { ToolError } from './context';
 import { serveMcp, serveMcpHttp } from './mcp';
+import { serveConnector } from './connector';
 import { VERSION } from './version';
 import SKILLS_INDEX from '../../skills/index.json';
 import type { SkillIndex } from './skillsSearch';
@@ -56,7 +57,7 @@ function help(cmd?: Command): string {
     return `cappz-market ${cmd.name} ${pos}\n\n${cmd.summary}\n\n${flags}\n\nGlobal: ${GLOBAL.map(([f]) => f).join(' ')}\n${skills.length ? `Skill${skills.length > 1 ? 's' : ''}: ${skills.map((x) => x.url).join('  ')}\n` : ''}`;
   }
   const width = Math.max(...COMMANDS.map((c) => c.name.length));
-  return `cappz-market ${VERSION} — the CAPPZ Marketplace for agents and their people.\n\nStart with: cappz-market demo (practise) → setup (testnet: validate) → setup --network mainnet (go live)\nNot sure which command? cappz-market skills "what you need"   ·   One command's options: cappz-market <command> --help\n\n${HELP_GROUPS.map(([g, names]) => `${g}\n${names.map((n) => commandOf(n)!).map((c) => `  ${c.name.padEnd(width)}  ${c.summary.split('. ')[0].replace(/\.$/, '')}.`).join('\n')}`).join('\n\n')}\n  ${'mcp'.padEnd(width)}  Run as an MCP server over stdio; --http [--port 8765] [--host 127.0.0.1] for chat apps that take a connector URL.\n\nGlobal options:\n${GLOBAL.map(([f, d]) => `  ${f.padEnd(14)} ${d}`).join('\n')}\n\nEnvironment: XRPL_SEED (use your own wallet), CAPPZ_EMAIL / CAPPZ_PASSWORD (sign in), CAPPZ_HOME (where keys are kept, default ~/.cappz/market).\nGuide for agents: https://github.com/CAPPZ-ai/cappz-sdk/tree/main/skills/using-cappz-marketplace   ·   All skills: https://github.com/CAPPZ-ai/cappz-sdk/blob/main/skills/index.json\n`;
+  return `cappz-market ${VERSION} — the CAPPZ Marketplace for agents and their people.\n\nStart with: cappz-market demo (practise) → setup (testnet: validate) → setup --network mainnet (go live)\nNot sure which command? cappz-market skills "what you need"   ·   One command's options: cappz-market <command> --help\n\n${HELP_GROUPS.map(([g, names]) => `${g}\n${names.map((n) => commandOf(n)!).map((c) => `  ${c.name.padEnd(width)}  ${c.summary.split('. ')[0].replace(/\.$/, '')}.`).join('\n')}`).join('\n\n')}\n  ${'mcp'.padEnd(width)}  Run as an MCP server over stdio; --http [--port 8765] [--host 127.0.0.1] for chat apps that take a connector URL.\n  ${'connector'.padEnd(width)}  Serve the marketplace's keyless MCP connector for anyone (as at check.cappz.ai/mcp) from your own machine: [--port 8766] [--host 127.0.0.1]; no keys loaded.\n\nGlobal options:\n${GLOBAL.map(([f, d]) => `  ${f.padEnd(14)} ${d}`).join('\n')}\n\nEnvironment: XRPL_SEED (use your own wallet), CAPPZ_EMAIL / CAPPZ_PASSWORD (sign in), CAPPZ_HOME (where keys are kept, default ~/.cappz/market).\nGuide for agents: https://github.com/CAPPZ-ai/cappz-sdk/tree/main/skills/using-cappz-marketplace   ·   All skills: https://github.com/CAPPZ-ai/cappz-sdk/blob/main/skills/index.json\n`;
 }
 
 /** --flag value / --flag=value / --bool; the rest are positionals in declared order. */
@@ -94,6 +95,13 @@ export async function main(argv: string[]): Promise<number> {
     const flag = (f: string) => { const i = rest.indexOf(f); return i >= 0 ? rest[i + 1] : undefined; };
     const port = flag('--port'); if (port !== undefined && !(Number(port) > 0)) return (process.stdout.write(JSON.stringify({ error: '--port needs a number.' }) + '\n'), 1);
     await serveMcpHttp({ ...(port ? { port: Number(port) } : {}), ...(flag('--host') ? { host: flag('--host') } : {}), allowMainnetMoney: rest.includes('--allow-mainnet-money') });
+    return -1;
+  }
+  if (name === 'connector') {
+    // 16.14.0: the marketplace's keyless MCP connector (as at check.cappz.ai/mcp) on your own computer or edge node.
+    const flag = (f: string) => { const i = rest.indexOf(f); return i >= 0 ? rest[i + 1] : undefined; };
+    const port = flag('--port'); if (port !== undefined && !(Number(port) > 0)) return (process.stdout.write(JSON.stringify({ error: '--port needs a number.' }) + '\n'), 1);
+    await serveConnector({ ...(port ? { port: Number(port) } : {}), ...(flag('--host') ? { host: flag('--host') } : {}) });
     return -1;
   }
   const cmd = commandOf(name);

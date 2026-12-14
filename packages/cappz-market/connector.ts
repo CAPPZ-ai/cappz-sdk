@@ -1,0 +1,145 @@
+/**
+ * COPE node crystallized. Node ID: v16-14-00-cappz-market-connector.
+ * Provenance: m/44'/144'/100'/principles/cope/v1#local-first
+ *
+ * `cappz-market connector`: the CAPPZ Marketplace's keyless MCP connector (the same
+ * hostedMarketMcp.ts the check service serves at /mcp), run on anyone's own computer or
+ * edge node and published behind their own HTTPS for anyone to add to a chat app.
+ *
+ * It loads no session, no wallet and no market key: it reads the public market from the
+ * marketplace's discovery document and answers with handoff links a person confirms on
+ * cappz.ai. Nothing it serves can sign, publish or move money. Optional: an Ed25519
+ * attestation seed (CAPPZ_CONNECTOR_SIGNING_SEED, never a wallet seed) lets it sign
+ * reputation attestations; without one, market_reputation says this server signs none.
+ *
+ * Routes: POST /mcp (Streamable HTTP, JSON responses, no sign-in), GET /<mainnet|testnet>/market
+ * [/id] (the public read, ?q= &wanted= &format=text), GET /health.
+ */
+import { ed25519 } from '@noble/curves/ed25519.js';
+import { createServer, type IncomingMessage, type ServerResponse, type Server } from 'node:http';
+import { hostedMarketMcpResponse, type HostedMarketDeps } from '../../src/lib/marketplace/hostedMarketMcp';
+import { publicFind, publicShow, publicReadText } from '../../src/lib/marketplace/publicRead';
+import { attributePublicLog, type PublicEntry } from '../../src/lib/marketplace/publicLog';
+import { resolveMarket, type MarketState } from '../../src/lib/marketplace/replay';
+import { buildReputationAttestation, signReputation } from '../../src/lib/marketplace/reputationAttestation';
+import { readAccountFacts } from '../../src/lib/marketplace/counterpartyCheck';
+import type { SkillIndex } from './skillsSearch';
+import { publicEntries } from './context';
+import { VERSION } from './version';
+import SKILLS_INDEX from '../../skills/index.json';
+
+type Net = 'mainnet' | 'testnet';
+const NETS: readonly Net[] = ['mainnet', 'testnet'];
+const CACHE_MS = 60_000;
+const SEED = /^[0-9a-fA-F]{64}$/;
+
+export interface ConnectorOptions {
+  port?: number;
+  host?: string;
+  /** Ed25519 seed (64 hex) for reputation attestations only; never a wallet seed. */
+  signingSeed?: string;
+  /** Where handoff links point (default https://cappz.ai). */
+  base?: string;
+  /** Test seam: read one network's public log. */
+  entries?: (network: Net) => Promise<PublicEntry[]>;
+  /** Test seam: XRPL account facts for a reputation attestation. */
+  accountFacts?: typeof readAccountFacts;
+}
+
+/** The connector's request handler: a fetch-style function, so tests and other hosts can call it directly. */
+export function connectorHandler(o: ConnectorOptions = {}) {
+  if (o.signingSeed !== undefined && !SEED.test(o.signingSeed)) throw new Error('The attestation seed must be 64 hex characters (an Ed25519 seed, never a wallet seed).');
+  const read = o.entries ?? (async (n: Net) => (await publicEntries({ network: n })).entries);
+  const facts = o.accountFacts ?? readAccountFacts;
+  const signingKey = o.signingSeed ? Buffer.from(ed25519.getPublicKey(Buffer.from(o.signingSeed, 'hex'))).toString('hex') : null;
+  const cache = new Map<Net, { at: number; state: MarketState; entries: PublicEntry[] }>();
+  const log = async (n: string) => {
+    if (!(NETS as readonly string[]).includes(n)) return null;
+    const net = n as Net;
+    const hit = cache.get(net);
+    if (hit && Date.now() - hit.at < CACHE_MS) return hit;
+    try {
+      const entries = await read(net);
+      const fresh = { at: Date.now(), state: resolveMarket(attributePublicLog(entries).accepted), entries };
+      cache.set(net, fresh);
+      return fresh;
+    } catch { return hit ?? null; }
+  };
+  const deps: HostedMarketDeps = {
+    state: async (n) => (await log(n))?.state ?? null,
+    entries: async (n) => (await log(n))?.entries ?? null,
+    ...(o.signingSeed ? {
+      reputation: async (n, id) => {
+        const state = (await log(n))?.state;
+        if (!state?.parties.has(id)) return null;
+        const acct = state.parties.get(id)?.xrplAccount;
+        const ledger = acct ? await facts(n as Net, acct).catch((e: Error) => ({ address: acct, activated: null, balanceXrp: null, ownedObjects: null, flags: null, regularKey: null, firstSeen: null, lastActive: null, error: e.message })) : null;
+        const { ledgerIndex: _l, reserveBase: _b, reserveInc: _i, ...rest } = (ledger ?? {}) as Record<string, unknown>;
+        return signReputation(buildReputationAttestation(state, id, n, new Date().toISOString(), { ledger: ledger ? rest as never : null }), o.signingSeed!);
+      },
+    } : {}),
+    skills: SKILLS_INDEX as SkillIndex,
+    version: VERSION,
+    ...(o.base ? { base: o.base } : {}),
+  };
+  const CORS = { 'access-control-allow-origin': '*', 'access-control-allow-methods': 'GET, POST, OPTIONS', 'access-control-allow-headers': 'content-type, mcp-protocol-version, mcp-session-id' };
+  const json = (status: number, body: unknown) => new Response(JSON.stringify(body, null, 2), { status, headers: { ...CORS, 'content-type': 'application/json', 'cache-control': 'no-store' } });
+
+  return async (req: Request): Promise<Response> => {
+    const url = new URL(req.url);
+    if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS });
+    if (url.pathname === '/mcp') return hostedMarketMcpResponse(req, deps, CORS);
+    if (req.method === 'GET' && url.pathname === '/health') return json(200, { ok: true, service: 'cappz-market connector', version: VERSION, keyless: true, reputation: signingKey ? { alg: 'Ed25519', publicKey: signingKey } : 'not signed' });
+    const mr = url.pathname.match(/^\/(mainnet|testnet)\/market(?:\/([A-Za-z0-9._-]{1,80}))?\/?$/);
+    if (req.method === 'GET' && mr) {
+      const network = mr[1] as Net;
+      const state = await deps.state(network);
+      if (!state) return json(503, { error: 'The marketplace log could not be read just now. Retry shortly.' });
+      const sp = url.searchParams;
+      const result = mr[2] ? publicShow(state, mr[2], network, o.base) : publicFind(state, { text: sp.get('q') ?? '', wanted: sp.get('wanted') === 'true' || sp.get('wanted') === '1', category: sp.get('category') ?? undefined, region: sp.get('region') ?? undefined, limit: Number(sp.get('limit') ?? 20) || 20 }, network, o.base);
+      if (sp.get('format') === 'text') return new Response(publicReadText(result as Record<string, unknown> | null), { status: result ? 200 : 404, headers: { ...CORS, 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'public, max-age=60' } });
+      return result ? json(200, result) : json(404, { error: `Nothing on the ${network} market has id ${mr[2]}.` });
+    }
+    if (req.method === 'GET' && url.pathname === '/') return json(200, { service: 'CAPPZ Marketplace connector (keyless)', version: VERSION, mcp: `${url.origin}/mcp`, market: `${url.origin}/<mainnet|testnet>/market?q=<words>`, note: 'Holds no key; never signs, publishes or moves money. To act, a person opens the handoff link and confirms on cappz.ai.' });
+    return json(404, { error: 'Not found. POST /mcp, GET /<mainnet|testnet>/market, GET /health.' });
+  };
+}
+
+const MAX_BODY = 256 * 1024;
+
+async function toRequest(req: IncomingMessage, origin: string): Promise<Request | null> {
+  const chunks: Buffer[] = []; let size = 0;
+  for await (const c of req) { size += (c as Buffer).length; if (size > MAX_BODY) return null; chunks.push(c as Buffer); }
+  const headers = new Headers();
+  for (const [k, v] of Object.entries(req.headers)) if (typeof v === 'string') headers.set(k, v);
+  const body = req.method === 'GET' || req.method === 'HEAD' || req.method === 'OPTIONS' ? undefined : Buffer.concat(chunks);
+  return new Request(new URL(req.url ?? '/', origin), { method: req.method, headers, body });
+}
+
+async function send(res: ServerResponse, r: Response): Promise<void> {
+  res.writeHead(r.status, Object.fromEntries(r.headers.entries()));
+  res.end(r.body ? Buffer.from(await r.arrayBuffer()) : undefined);
+}
+
+/** Serve the connector on host:port (default 127.0.0.1:8766): publish it behind your own HTTPS. */
+export async function serveConnector(o: ConnectorOptions = {}): Promise<Server> {
+  const port = o.port ?? Number(process.env.CAPPZ_CONNECTOR_PORT ?? 8766);
+  const host = o.host ?? process.env.CAPPZ_CONNECTOR_HOST ?? '127.0.0.1';
+  const seed = o.signingSeed ?? (process.env.CAPPZ_CONNECTOR_SIGNING_SEED || undefined);
+  const handle = connectorHandler({ ...o, ...(seed ? { signingSeed: seed } : {}) });
+  const origin = `http://${host}:${port}`;
+  const server = createServer((req, res) => {
+    void (async () => {
+      const r = await toRequest(req, origin);
+      await send(res, r ? await handle(r) : new Response(JSON.stringify({ error: 'body too large' }), { status: 413, headers: { 'content-type': 'application/json' } }));
+    })().catch(() => { if (!res.headersSent) { res.writeHead(500); res.end(); } });
+  });
+  await new Promise<void>((ok) => server.listen(port, host, ok));
+  process.stderr.write([
+    `cappz-market ${VERSION} marketplace connector (keyless) on ${origin}/mcp`,
+    'It holds no key and never signs, publishes or moves money; publish it behind your own HTTPS (e.g. Caddy: /mcp, /mainnet/market* and /testnet/market* to this port).',
+    `Reputation attestations: ${seed ? 'signed with CAPPZ_CONNECTOR_SIGNING_SEED (its public key is at GET /health)' : 'not signed (set CAPPZ_CONNECTOR_SIGNING_SEED to an Ed25519 seed, never a wallet seed)'}`,
+    '',
+  ].join('\n'));
+  return server;
+}

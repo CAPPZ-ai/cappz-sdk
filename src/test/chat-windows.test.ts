@@ -16,6 +16,9 @@ import { copeNodePath } from '../lib/wallets/paths';
 import { mcpHttpHandler, MCP_INSTRUCTIONS, toolList } from '../../packages/cappz-market/mcp';
 import { COMMANDS } from '../../packages/cappz-market/commands';
 import { hostedMarketMcpResponse } from '../lib/marketplace/hostedMarketMcp';
+import { connectorHandler, serveConnector } from '../../packages/cappz-market/connector';
+import { verifyReputation } from '../lib/marketplace/reputationAttestation';
+import { partyAddress } from '../lib/marketplace/MarketplacePaths';
 
 const NOW = '2026-12-14T12:00:00.000Z';
 const w = () => keyPairFromPhrase(generateRecoveryPhrase());
@@ -229,5 +232,52 @@ describe('the hosted connector replaces the platform MCP server\'s read tools', 
     const bare = { state: async () => r.state, skills, version: '0.0.0' };
     const j = await (await hostedMarketMcpResponse(post({ jsonrpc: '2.0', id: 10, method: 'tools/call', params: { name: 'market_stats', arguments: {} } }), bare)).json();
     expect(j.result.isError).toBe(true);
+  });
+});
+
+describe('cappz-market connector: the keyless connector on anyone\'s own node (16.14.0)', () => {
+  // Each entry as the mirror attributes it: written by its party's own account, sourced at that party's address.
+  const entriesOf = async () => {
+    const r = await seedDemoMarket(NOW);
+    const byAddress = new Map([...r.state.parties.keys()].map((id) => [partyAddress(id), id]));
+    return r.txs.map((tx) => { const id = byAddress.get(tx.sourceAddress) ?? null; return { tx, author: `acct-${id}`, actingParty: id, receivedAt: NOW }; }) as never;
+  };
+  const rpc = (h: (r: Request) => Promise<Response>, name: string, args: Record<string, unknown>) =>
+    h(new Request('http://node.local/mcp', { method: 'POST', body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }) })).then((r) => r.json()).then((j) => ({ ...j.result, out: JSON.parse(j.result.content[0].text) }));
+
+  it('serves the same 8 tools, the public read and health, reading the public log once per minute', async () => {
+    let reads = 0;
+    const h = connectorHandler({ entries: async () => { reads++; return entriesOf(); } });
+    const list = await (await h(new Request('http://node.local/mcp', { method: 'POST', body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }) }))).json();
+    expect(list.result.tools).toHaveLength(8);
+    expect((await rpc(h, 'market_find', { text: 'translation' })).isError).toBeFalsy();
+    const text = await (await h(new Request('http://node.local/testnet/market?q=translation&format=text'))).text();
+    expect(text).toContain('/marketplace?handoff=');
+    expect(reads).toBe(1);
+    const health = await (await h(new Request('http://node.local/health'))).json();
+    expect(health).toMatchObject({ keyless: true, reputation: 'not signed' });
+    expect((await h(new Request('http://node.local/devnet/market'))).status).toBe(404);
+  });
+
+  it('signs reputation only with an attestation seed, and the signature verifies against the key it publishes', async () => {
+    expect((await rpc(connectorHandler({ entries: entriesOf }), 'market_reputation', { party: 'agent-petalbot' })).isError).toBe(true);
+    const seed = 'ab'.repeat(32);
+    const h = connectorHandler({ entries: entriesOf, signingSeed: seed, accountFacts: async () => { throw new Error('offline'); } });
+    const signed = (await rpc(h, 'market_reputation', { party: 'agent-petalbot' })).out;
+    const health = await (await h(new Request('http://node.local/health'))).json();
+    expect(signed.signature.publicKey).toBe(health.reputation.publicKey);
+    expect(verifyReputation(signed, health.reputation.publicKey).state).toBe('verified-published-key');
+    expect(() => connectorHandler({ signingSeed: 'not-hex' })).toThrow(/64 hex/);
+  });
+
+  it('runs over real HTTP and moves no money', async () => {
+    const server = await serveConnector({ port: 0, entries: entriesOf });
+    try {
+      const port = (server.address() as AddressInfo).port;
+      const r = await fetch(`http://127.0.0.1:${port}/mcp`, { method: 'POST', body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list' }) });
+      const names = (await r.json()).result.tools.map((t: { name: string }) => t.name);
+      for (const n of names) expect(n).not.toMatch(/buy|fund|release|sign$|publish|withdraw|wallet/);
+      expect((await fetch(`http://127.0.0.1:${port}/mcp`, { method: 'POST', body: 'x'.repeat(300 * 1024) })).status).toBe(413);
+    } finally { server.close(); }
   });
 });

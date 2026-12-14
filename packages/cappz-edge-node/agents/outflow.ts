@@ -73,12 +73,48 @@ export const authEnvName = (ledgerId: string) => `CAPPZ_LEDGER_AUTH_${ledgerId.t
 
 // ── Small file helpers ───────────────────────────────────────────────────────
 
+// 16.14.1: an unclean stop (a killed process, a power cut) can leave a file zero-filled or cut short. Before, one damaged
+// file made that watch fail every tick forever. Now: state is written atomically (temp file, then rename); a damaged JSON
+// file is set aside as <name>.damaged-<time> and the caller learns it (a gap is raised, never silence); a damaged JSONL line
+// is skipped and counted.
+const blank = (l: string) => !l.replace(/\u0000/g, '').trim();
+const warnedFiles = new Set<string>();
 async function readJsonl<T>(path: string): Promise<T[]> {
-  try { return (await Deno.readTextFile(path)).split('\n').filter((l) => l.trim()).map((l) => JSON.parse(l) as T); } catch (e) { if (e instanceof Deno.errors.NotFound) return []; throw e; }
+  let text: string;
+  try { text = await Deno.readTextFile(path); } catch (e) { if (e instanceof Deno.errors.NotFound) return []; throw e; }
+  const out: T[] = []; let bad = 0;
+  for (const l of text.split('\n')) { if (blank(l)) continue; try { out.push(JSON.parse(l) as T); } catch { bad++; } }
+  if (bad && !warnedFiles.has(path)) { warnedFiles.add(path); console.warn(`[agents] ${path}: skipped ${bad} damaged line(s) (an unclean stop?); the rest is read.`); }
+  return out;
 }
 const appendJsonl = (path: string, v: unknown) => Deno.writeTextFile(path, JSON.stringify(v) + '\n', { append: true });
-async function readJson<T>(path: string, d: T): Promise<T> { try { return JSON.parse(await Deno.readTextFile(path)) as T; } catch (e) { if (e instanceof Deno.errors.NotFound) return d; throw e; } }
-const writeJson = (path: string, v: unknown) => Deno.writeTextFile(path, JSON.stringify(v));
+/** A JSON file, or the default; `damaged` names where a file that could not be parsed was set aside. */
+async function readJsonChecked<T>(path: string, d: T): Promise<{ value: T; damaged?: string }> {
+  let text: string;
+  try { text = await Deno.readTextFile(path); } catch (e) { if (e instanceof Deno.errors.NotFound) return { value: d }; throw e; }
+  try { return { value: JSON.parse(text) as T }; } catch {
+    const aside = `${path}.damaged-${new Date().toISOString().replace(/[:.]/g, '-')}`;
+    await Deno.rename(path, aside).catch(() => undefined);
+    console.warn(`[agents] ${path} could not be parsed (${blank(text) ? 'blank or zero-filled' : 'cut short or damaged'}); set aside as ${aside}.`);
+    return { value: d, damaged: aside };
+  }
+}
+async function readJson<T>(path: string, d: T): Promise<T> { return (await readJsonChecked(path, d)).value; }
+async function writeJson(path: string, v: unknown): Promise<void> {
+  const tmp = `${path}.tmp`;
+  await Deno.writeTextFile(tmp, JSON.stringify(v));
+  await Deno.rename(tmp, path);
+}
+/** One line per repeating failure: the first, then at most once an hour with how many times it repeated. */
+function quietLog() {
+  const seen = new Map<string, { msg: string; at: number; repeats: number }>();
+  return (key: string, msg: string, nowMs: number) => {
+    const h = seen.get(key);
+    if (h && h.msg === msg && nowMs - h.at < 3_600_000) { h.repeats++; return; }
+    console.warn(h && h.msg === msg ? `${msg} (repeated ${h.repeats} more times in the last hour)` : msg);
+    seen.set(key, { msg, at: nowMs, repeats: 0 });
+  };
+}
 
 /** Serializes work per key (a group): two co-signs can never both fit room meant for one. */
 function keyedQueue() {
@@ -93,6 +129,13 @@ function keyedQueue() {
 
 // ── Ledger readers from configured endpoints ─────────────────────────────────
 
+/** A ledger endpoint's JSON body; a blank or non-JSON answer is named as such (16.14.1), not a bare parser error. */
+async function rpcJson<T>(r: Response, what: string): Promise<T> {
+  const text = await r.text();
+  if (blank(text)) throw new Error(`${what}: the endpoint answered with an empty body`);
+  try { return JSON.parse(text) as T; } catch { throw new Error(`${what}: the endpoint answered with something that is not JSON (${text.replace(/\s+/g, ' ').slice(0, 60)}…)`); }
+}
+
 function makeReaders(d: OutflowDeps) {
   const doFetch = d.fetchImpl ?? fetch;
   const cache = new Map<string, LedgerReader | null>();
@@ -100,7 +143,7 @@ function makeReaders(d: OutflowDeps) {
   const jsonRpc = (id: string, url: string) => async <T>(method: string, params: unknown[]): Promise<T> => {
     const r = await doFetch(url, { method: 'POST', headers: headers(id), body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }), signal: AbortSignal.timeout(20_000) });
     if (!r.ok) throw new Error(`${method}: HTTP ${r.status}`);
-    const j = await r.json() as { result?: T; error?: { message?: string } };
+    const j = await rpcJson<{ result?: T; error?: { message?: string } }>(r, method);
     if (j.error) throw new Error(`${method}: ${j.error.message ?? 'error'}`);
     return j.result as T;
   };
@@ -119,7 +162,7 @@ function makeReaders(d: OutflowDeps) {
         else if (ledger.family === 'cardano') r = cardanoReader(async (path: string, body?: unknown) => {
           const res = await doFetch(base(url) + path, body === undefined ? { headers: headers(ledger.id), signal: AbortSignal.timeout(20_000) } : { method: 'POST', headers: headers(ledger.id), body: JSON.stringify(body), signal: AbortSignal.timeout(20_000) });
           if (!res.ok) throw new Error(`${path}: HTTP ${res.status}`);
-          return res.json();
+          return rpcJson(res, path);
         });
       }
     }
@@ -140,13 +183,20 @@ async function initialCursor(reader: LedgerReader, leg: OutflowLeg, family: stri
 
 // ── Per-scope leg watching (a guarded group, or a watch job) ─────────────────
 
-interface LegWatchState { cursor: Record<string, number>; failures: Record<string, number>; gapAlerted: Record<string, boolean>; activatedAt: string }
+interface LegWatchState { cursor: Record<string, number>; failures: Record<string, number>; gapAlerted: Record<string, boolean>; activatedAt: string; /** 16.14.1: set when the saved state was damaged and watching restarts from the current block; cleared once the gap is raised. */ restarted?: string }
 
 function legWatcher(dir: string) {
   const statePath = `${dir}/watch-state.json`;
   const txPath = (legId: string) => `${dir}/txs-${legId}.jsonl`;
   return {
-    state: () => readJson<LegWatchState>(statePath, { cursor: {}, failures: {}, gapAlerted: {}, activatedAt: new Date().toISOString() }),
+    state: async (): Promise<LegWatchState> => {
+      const r = await readJsonChecked<LegWatchState>(statePath, { cursor: {}, failures: {}, gapAlerted: {}, activatedAt: new Date().toISOString() });
+      if (!r.damaged) return r.value;
+      // Saved at once, so the gap is raised even if this tick polls nothing.
+      const fresh = { ...r.value, restarted: `The node's saved watch state was damaged (set aside as ${r.damaged.split('/').pop()}); watching restarted from the current block, so outflows between the last good read and now were not checked.` };
+      await writeJson(statePath, fresh);
+      return fresh;
+    },
     save: (s: LegWatchState) => writeJson(statePath, s),
     txs: (legId: string) => readJsonl<ValidatedOutflow>(txPath(legId)),
     /** Poll one leg: new transactions appended (deduplicated); returns what it read or the error. */
@@ -336,6 +386,7 @@ export async function createOutflow(d: OutflowDeps) {
   // ── Watch (guarded groups) ──
   const lastPoll = new Map<string, number>();
   const watching = new Set<string>();
+  const logOnce = quietLog();
   async function watchGroup(g: string) {
     if (watching.has(g)) return;
     watching.add(g);
@@ -364,7 +415,8 @@ export async function createOutflow(d: OutflowDeps) {
       const al = await alerts(g);
       const alerted = new Set(al.map((a) => `${a.payload?.legId}|${a.payload?.txid}|${a.payload?.state}`));
       const fresh = recon.findings.filter((f) => ['unapproved', 'delegation', 'governance-change'].includes(f.state) && !alerted.has(`${f.legId}|${f.txid}|${f.state}`));
-      const gaps = [...recon.gaps.map((x) => x.legId), ...incomplete].filter((legId) => !s.gapAlerted[legId]);
+      const restartedLegs = s.restarted ? policy.legs.map((l) => l.id) : [];
+      const gaps = [...recon.gaps.map((x) => x.legId), ...incomplete].filter((legId) => !s.gapAlerted[legId]).concat(restartedLegs);
       for (const legId of policy.legs.map((l) => l.id)) if ((s.failures[legId] ?? 0) === 0 && !incomplete.includes(legId)) s.gapAlerted[legId] = false;
       const urls = (await periods(g)).filter((p) => now() < p.end).map((p) => p.alertUrl);
       for (const f of fresh) {
@@ -376,7 +428,7 @@ export async function createOutflow(d: OutflowDeps) {
         postAlert(policy.containment.webhook, rec);
       }
       for (const legId of new Set(gaps)) {
-        const rec = await d.signed('OutflowWatchGap', target(g), { groupId: g, legId, state: 'gap', failures: s.failures[legId] ?? 0, message: incomplete.includes(legId) ? 'The read was cut off; some transactions were not checked.' : `The ledger could not be read ${s.failures[legId]} times in a row.` });
+        const rec = await d.signed('OutflowWatchGap', target(g), { groupId: g, legId, state: 'gap', failures: s.failures[legId] ?? 0, message: restartedLegs.includes(legId) ? s.restarted : incomplete.includes(legId) ? 'The read was cut off; some transactions were not checked.' : `The ledger could not be read ${s.failures[legId]} times in a row.` });
         await appendJsonl(`${gdir(g)}/alerts.jsonl`, rec);
         s.gapAlerted[legId] = true;
         for (const u of urls) postAlert(u, rec);
@@ -391,9 +443,10 @@ export async function createOutflow(d: OutflowDeps) {
         for (const u of urls) postAlert(u, rec);
         postAlert(policy.containment.webhook, rec);
       }
+      delete s.restarted;
       await w.save(s);
     } catch (e) {
-      console.warn(`[agents] outflow watch ${g.slice(0, 12)}…: ${(e as Error).message}`);
+      logOnce(`group|${g}`, `[agents] outflow watch ${g.slice(0, 12)}…: ${(e as Error).message}`, now());
     } finally { watching.delete(g); }
   }
 
@@ -468,6 +521,7 @@ export async function createOutflow(d: OutflowDeps) {
         await appendJsonl(`${wdir(jobId)}/alerts.jsonl`, rec);
         postAlert(x.alertUrl, rec);
       };
+      if (s.restarted) { for (const l of x.legs) await emit('OutflowWatchGap', { legId: l.id, state: 'gap', message: s.restarted }); delete s.restarted; await w.save(s); }
       for (const l of x.legs) {
         const leg = watchLeg(l);
         const ledger = ledgerById(leg.ledger)!;
@@ -497,7 +551,7 @@ export async function createOutflow(d: OutflowDeps) {
       }
       await w.save(s);
     } catch (e) {
-      console.warn(`[agents] outflow-watch ${jobId}: ${(e as Error).message}`);
+      logOnce(`job|${jobId}`, `[agents] outflow-watch ${jobId}: ${(e as Error).message}`, now());
     } finally { watching.delete(key); }
   }
 
@@ -527,7 +581,8 @@ export async function createOutflow(d: OutflowDeps) {
       const doFetch = d.fetchImpl ?? fetch;
       const rpc = async <T>(method: string, params: unknown[]): Promise<T> => {
         const r = await doFetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }), signal: AbortSignal.timeout(20_000) });
-        const j = await r.json() as { result?: T; error?: { message?: string } };
+        if (!r.ok) throw new Error(`${method}: HTTP ${r.status}`);
+        const j = await rpcJson<{ result?: T; error?: { message?: string } }>(r, method);
         if (j.error) throw new Error(`${method}: ${j.error.message}`);
         return j.result as T;
       };
