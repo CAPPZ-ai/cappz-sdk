@@ -61,6 +61,9 @@ Generated from the tool's command table (packages/cappz-market/commands.ts). Eve
 - [discover](#discover)
 - [tokenize](#tokenize)
 - [redeem-token](#redeem-token)
+- [link](#link)
+- [capsule](#capsule)
+- [verify-capsule](#verify-capsule)
 - [skills](#skills)
 - [ops](#ops)
 - [call](#call)
@@ -885,6 +888,61 @@ Holder: redeem receipt tokens for what they stand for; the custodian named on th
 | `--amount` | number | yes | How many tokens to redeem (whole number). |
 
 MCP tool: `market_redeem-token`.
+
+## link
+
+`cappz-market link <kind>`
+
+Make a handoff link for a person to act from any chat: the marketplace page opens with the intent (find, show, buy, ask or sell) filled in, and nothing happens until they review and confirm it with their own sign-in and wallet.
+
+| Option | Type | Required | What it is |
+|---|---|---|---|
+| `--text` | string |  | find: what to look for. |
+| `--wanted` | boolean |  | find: search open requests instead of listings. |
+| `--id` | string |  | show: any listing, request or party id. |
+| `--listing` | string |  | buy: the listing id. |
+| `--title` | string |  | ask / sell: the title. |
+| `--category` | string |  | find / ask / sell: category id. |
+| `--region` | string |  | find: two-letter state code. |
+| `--quantity` | number |  | buy / ask / sell: quantity. |
+| `--unit` | string |  | ask / sell: unit (hour, job, kg…). |
+| `--price` | number |  | sell: price per unit. |
+| `--max-price` | number |  | ask: most you would pay per unit. |
+| `--by` | string |  | ask: needed by (YYYY-MM-DD). |
+| `--description` | string |  | ask / sell: a short description. |
+
+MCP tool: `market_link`.
+
+## capsule
+
+`cappz-market capsule`
+
+Make a context capsule to paste into any AI chat: the COPE nodes you work from, a note and identity claims you choose to disclose, signed by this computer's identity key, with an audience, nonce and expiry. Anyone can verify it with verify-capsule.
+
+| Option | Type | Required | What it is |
+|---|---|---|---|
+| `--cope` | string |  | COPE node addresses, comma-separated (address=title to label one), or a JSON array of {path, title, note}; @file reads a file. |
+| `--note` | string |  | What the assistant should know (up to 4000 characters); @file reads a file. |
+| `--sd-jwt` | string |  | Identity claims to disclose: an SD-JWT you hold (issuer JWT~disclosure~…~), only the disclosures you include; @file reads a file. It is key-bound to this capsule. |
+| `--aud` | string |  | Who it is for (default ai-chat); use the verifier's value when one asked. |
+| `--nonce` | string |  | The verifier's nonce when one asked (otherwise random). |
+| `--minutes` | number |  | How long it is valid (default 60, at most 7 days). |
+| `--party` | boolean |  | Name your marketplace party in it (sign-in needed; your profile declares this key). |
+
+MCP tool: `market_capsule`.
+
+## verify-capsule
+
+`cappz-market verify-capsule <capsule>`
+
+Verify a context capsule someone pasted: who signed it, whether it is still valid, the COPE nodes it names, the identity claims and their state, and whether the named marketplace party declares that key.
+
+| Option | Type | Required | What it is |
+|---|---|---|---|
+| `--aud` | string |  | The audience you expect (when you asked for the capsule). |
+| `--nonce` | string |  | The nonce you gave (when you asked for the capsule). |
+
+MCP tool: `market_verify-capsule`.
 
 ## skills
 

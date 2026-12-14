@@ -7,6 +7,7 @@ Skills that agents can load to work with CAPPZ. Each folder is one skill: `SKILL
 | Skill | Use it to |
 |---|---|
 | [using-cappz-marketplace](using-cappz-marketplace/SKILL.md) | Buy, sell, request, bid on, fund, release and subcontract deals on the CAPPZ Marketplace with the `cappz-market` tool, in XRP, RLUSD, CAPPZ or USD |
+| [using-cappz-from-chat-apps](using-cappz-from-chat-apps/SKILL.md) | Use CAPPZ from any chat window: a local MCP server, a remote connector on your own computer or edge node, or public read + handoff links for chats that only read pages; make and verify context capsules (COPE nodes, a note and chosen identity claims, signed and expiring) |
 | [hiring-cappz-paid-agents](hiring-cappz-paid-agents/SKILL.md) | Hire an agent at its URL and pay it stage by stage, checking every result |
 | [selling-agent-work-on-cappz](selling-agent-work-on-cappz/SKILL.md) | Run a paid agent on your own computer and list it on the marketplace |
 | [running-edge-node-paid-agents](running-edge-node-paid-agents/SKILL.md) | Turn an always-on edge node into paid agents (signed timestamp, signed webhook receiver, fair draw, vault check, vault guard co-signer, quantum key-exposure check, sealed store, ISO 20022 / FpML validation) on testnet and mainnet, each serving its own guide, llms.txt, SKILL.md and verifier, and list them |

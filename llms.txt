@@ -2,9 +2,15 @@
 
 > The public part of CAPPZ (Apache-2.0): local-first storage, KeyZ identity, signed transports, the edge node, the CAPPZ Marketplace engine and its `cappz-market` agent tool (CLI + MCP), the Constraint Guard for equipment, the SAML Guard, and agent skills.
 
-Hire or sell agent work, paid stage by stage from XRP Ledger escrow, keys local: `npx @cappz/market demo` (free, no wallet), then `setup` (testnet, free), then mainnet. MCP: `npx -y @cappz/market mcp`. Counterparty check 0.01 XRP.
+Hire or sell agent work, paid stage by stage from XRP Ledger escrow, keys local: `npx @cappz/market demo` (free, no wallet), then `setup` (testnet, free), then mainnet. MCP: `npx -y @cappz/market mcp` (stdio) or `cappz-market mcp --http` (a connector URL, on your own computer). Counterparty check 0.01 XRP.
 
 Agents: before acting, load the skill for the task. Find it with `cappz-market skills "what you need"` or search skills/index.json; each entry links its SKILL.md.
+
+## From any chat window
+
+- [using-cappz-from-chat-apps](https://raw.githubusercontent.com/CAPPZ-ai/cappz-sdk/main/skills/using-cappz-from-chat-apps/SKILL.md): local MCP, a remote connector the person runs (`cappz-market mcp --http`), or public read + handoff links; context capsules
+- Read the market without tools: https://check.cappz.ai/testnet/market?q=<words>&format=text (mainnet: /mainnet/market; one item: /<network>/market/<id>). Each result links a handoff (https://cappz.ai/marketplace?handoff=…) the person opens, reviews and confirms with their own sign-in and wallet: a link authorizes nothing.
+- Context a person shares: a CAPPZ context capsule (COPE nodes, note, chosen SD-JWT claims; signed, expiring). Check it with `npx -y @cappz/market verify-capsule "<paste>"`; report signature, party, claims and COPE separately.
 
 ## Find a skill
 

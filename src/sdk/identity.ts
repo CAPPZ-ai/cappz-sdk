@@ -29,3 +29,6 @@ export { reconcileSamlLogins, issuedFromOktaSystemLog, issuedFromEntraSignIns, i
 export type { IssuedAssertion, SpLogin, LoginState, ReconcileOptions, ReconcileReport, FieldMapping, SealedIssuedBatch } from '../lib/identity/samlReconcile';
 export { declareIdpPin, acceptedPins, certificateSha256 } from '../lib/identity/samlGuard';
 export type { IdpPin } from '../lib/identity/samlGuard';
+// v16-11-00 — context capsule: COPE nodes, a note and chosen identity claims, signed by the holder's key, for any AI chat to read and anyone to verify.
+export { createContextCapsule, verifyContextCapsule, formatCapsule, extractCapsule, capsuleBodyOf, normalizeCope, CAPSULE_TYP, CAPSULE_DEFAULT_AUD, CAPSULE_DEFAULT_TTL_MS, CAPSULE_MAX_TTL_MS } from '../lib/identity/contextCapsule';
+export type { CapsuleBody, CapsuleState, CapsuleVerdict, CopeRef, CreateCapsuleOptions } from '../lib/identity/contextCapsule';

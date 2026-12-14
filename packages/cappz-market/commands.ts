@@ -22,6 +22,13 @@ import * as M from '../../src/lib/marketplace/model';
 import { CATEGORIES, REGIONS, categoryOf, rootCategoryOf } from '../../src/lib/marketplace/catalog';
 import { milestoneAmounts, defaultMilestones, subcontractGate } from '../../src/lib/marketplace/rules';
 import { searchMarket } from '../../src/lib/marketplace/search';
+import { listingCard, requestCard } from '../../src/lib/marketplace/publicRead';
+import { HANDOFF_KINDS, describeHandoff, decodeHandoff, handoffUrl, normalizeIntent, type HandoffIntent } from '../../src/lib/marketplace/chatHandoff';
+import { createContextCapsule, extractCapsule, formatCapsule, verifyContextCapsule, CAPSULE_DEFAULT_AUD, CAPSULE_MAX_TTL_MS, type CopeRef } from '../../src/lib/identity/contextCapsule';
+import { decodeDisclosure } from '../../src/lib/identity/sdJwt';
+import { parseDidKey } from '../../src/lib/identity/didKey';
+import { fromHex } from '../../src/lib/identity/canonical';
+import { copeAlias } from '../../src/lib/wallets/paths';
 import { matchDemand } from '../../src/lib/marketplace/matching';
 import { channelCapDrops, channelIdOf, payChannelNode, prepareChannelClaim, prepareChannelClose, prepareChannelCreate, prepareChannelFeePayments, signChannelClaim, unitPriceDrops, verifyChannelClaim } from '../../src/lib/marketplace/settlement';
 import { tokenEscrowFormation } from '../../src/lib/marketplace/tokenEscrow';
@@ -99,6 +106,20 @@ export interface Command {
 
 // ─── Small helpers ────────────────────────────────────────────────
 
+/** `@path` reads a file; anything else is the text itself. */
+const textOrFile = async (v: unknown): Promise<string | undefined> => {
+  if (v === undefined || v === null || v === '') return undefined;
+  const t = String(v);
+  return t.startsWith('@') ? readFile(resolve(t.slice(1)), 'utf8') : t;
+};
+/** COPE references: a JSON array of {path, title?, note?}, or comma-separated addresses (each optionally "address=title"). */
+const copeRefsOf = (raw: string | undefined): CopeRef[] => {
+  if (!raw) return [];
+  const t = raw.trim();
+  if (t.startsWith('[')) { try { return (JSON.parse(t) as CopeRef[]).map((c) => ({ ...c, path: copeAlias(String(c.path)) })); } catch { throw new ToolError('--cope JSON must be an array of {"path", "title"?, "note"?}.'); } }
+  return t.split(',').map((x) => x.trim()).filter(Boolean).map((x) => { const i = x.indexOf('='); return i > 0 ? { path: copeAlias(x.slice(0, i).trim()), title: x.slice(i + 1).trim() } : { path: copeAlias(x) }; });
+};
+
 const str = (a: Record<string, unknown>, k: string, fallback?: string): string => {
   const v = a[k];
   if (v === undefined || v === null || v === '') { if (fallback !== undefined) return fallback; throw new ToolError(`Missing ${k}.`); }
@@ -161,8 +182,6 @@ function deadmanPlanArgs(D: DM, a: Record<string, unknown>, rk: NodeDeadmanPrice
   return { pay, total: D.deadmanPriceOf(prices, pay) };
 }
 
-const listingCard = (s: MarketState, l: ListingView) => ({ id: l.listingId, title: l.title, kind: l.kind, category: l.categoryId, price: price(l.pricePerUnit, l.unit), ...(l.plans?.length ? { otherPlans: l.plans.map((p) => `${p.id}: ${price(p.pricePerUnit, p.unit)}`) } : {}), available: l.remaining, unit: l.unit, region: l.region, readyInDays: l.leadDays, seller: l.sellerId, sellerName: s.parties.get(l.sellerId)?.name ?? null, ...(l.attributes?.endpoint ? { endpoint: l.attributes.endpoint, hire: `cappz-market hire ${l.attributes.endpoint} --input "…" --max ${l.pricePerUnit.amount}` } : {}) });
-const requestCard = (s: MarketState, r: RequestView) => ({ id: r.requestId, title: r.title, category: r.categoryId, quantity: r.quantity, unit: r.unit, maxPrice: r.maxPricePerUnit ? price(r.maxPricePerUnit, r.unit) : 'open', neededBy: r.neededBy, region: r.region, open: r.open, bids: r.offers.filter((o) => !o.withdrawn).length, buyer: r.buyerId, buyerName: s.parties.get(r.buyerId)?.name ?? null });
 
 function dealCard(c: ContractView, me: string | null) {
   const amounts = milestoneAmounts(c.total.amount, c.milestones);
@@ -1954,6 +1973,94 @@ export const COMMANDS: Command[] = [
       if (!t) throw new ToolError('No such token on this market.', 'cappz-market show <token id>');
       const amount = num(a, 'amount');
       return commitAndReport(mk, await M.buildTokenRedeem(mk.state, mk.actor(), t.content.tokenId, amount), { tokenId: t.content.tokenId, redeemed: amount, redeems: `${amount * t.content.redeemsFor.quantity} ${t.content.redeemsFor.unit}`, custodian: t.content.backing.custodian, next: 'Collect from the custodian; the redemption is on the public log for them to check.' });
+    },
+  },
+  {
+    name: 'link',
+    summary: 'Make a handoff link for a person to act from any chat: the marketplace page opens with the intent (find, show, buy, ask or sell) filled in, and nothing happens until they review and confirm it with their own sign-in and wallet.',
+    params: [
+      { name: 'kind', type: 'string', description: `What the person will do: ${HANDOFF_KINDS.join(', ')}.`, required: true, positional: true },
+      { name: 'text', type: 'string', description: 'find: what to look for.' },
+      { name: 'wanted', type: 'boolean', description: 'find: search open requests instead of listings.' },
+      { name: 'id', type: 'string', description: 'show: any listing, request or party id.' },
+      { name: 'listing', type: 'string', description: 'buy: the listing id.' },
+      { name: 'title', type: 'string', description: 'ask / sell: the title.' },
+      { name: 'category', type: 'string', description: 'find / ask / sell: category id.' },
+      { name: 'region', type: 'string', description: 'find: two-letter state code.' },
+      { name: 'quantity', type: 'number', description: 'buy / ask / sell: quantity.' },
+      { name: 'unit', type: 'string', description: 'ask / sell: unit (hour, job, kg…).' },
+      { name: 'price', type: 'number', description: 'sell: price per unit.' },
+      { name: 'maxPrice', type: 'number', description: 'ask: most you would pay per unit.' },
+      { name: 'by', type: 'string', description: 'ask: needed by (YYYY-MM-DD).' },
+      { name: 'description', type: 'string', description: 'ask / sell: a short description.' },
+    ],
+    async run(a, o) {
+      const network = marketNetwork(o);
+      const raw: Record<string, unknown> = { kind: str(a, 'kind'), text: a.text, wanted: a.wanted, id: a.id, listingId: a.listing, title: a.title, category: a.category, region: a.region, quantity: a.quantity, unit: a.unit, price: a.price, maxPrice: a.maxPrice, neededBy: a.by, description: a.description };
+      let intent: HandoffIntent;
+      try { intent = normalizeIntent(raw); } catch (e) { throw new ToolError(`Cannot make that link: ${(e as Error).message}.`, 'cappz-market link --help'); }
+      const url = handoffUrl(intent, { network, base: marketUrl() });
+      const decoded = decodeHandoff(new URL(url).searchParams.get('handoff'));
+      return { url, says: decoded.ok ? describeHandoff(decoded.handoff) : null, network, next: 'Give the person this link: the page shows what you prepared, and they review and confirm it themselves. The link carries no keys and authorizes nothing.' };
+    },
+  },
+  {
+    name: 'capsule',
+    summary: 'Make a context capsule to paste into any AI chat: the COPE nodes you work from, a note and identity claims you choose to disclose, signed by this computer\'s identity key, with an audience, nonce and expiry. Anyone can verify it with verify-capsule.',
+    params: [
+      { name: 'cope', type: 'string', description: 'COPE node addresses, comma-separated (address=title to label one), or a JSON array of {path, title, note}; @file reads a file.' },
+      { name: 'note', type: 'string', description: 'What the assistant should know (up to 4000 characters); @file reads a file.' },
+      { name: 'sdJwt', type: 'string', description: 'Identity claims to disclose: an SD-JWT you hold (issuer JWT~disclosure~…~), only the disclosures you include; @file reads a file. It is key-bound to this capsule.' },
+      { name: 'aud', type: 'string', description: `Who it is for (default ${CAPSULE_DEFAULT_AUD}); use the verifier\'s value when one asked.` },
+      { name: 'nonce', type: 'string', description: 'The verifier\'s nonce when one asked (otherwise random).' },
+      { name: 'minutes', type: 'number', description: 'How long it is valid (default 60, at most 7 days).' },
+      { name: 'party', type: 'boolean', description: 'Name your marketplace party in it (sign-in needed; your profile declares this key).' },
+    ],
+    async run(a, o) {
+      const k = await ensureAgentKey();
+      const minutes = num(a, 'minutes', 60);
+      if (!(minutes > 0) || minutes * 60_000 > CAPSULE_MAX_TTL_MS) throw new ToolError('--minutes is between 1 and 10080 (7 days).');
+      const sdJwt = (await textOrFile(a.sdJwt))?.trim();
+      let party: string | undefined;
+      if (a.party) { const mk = await loadMarket(o, true); party = mk.partyId ?? undefined; if (!party) throw new ToolError('No marketplace party yet.', 'cappz-market profile --name "…"'); }
+      let jws: string;
+      try {
+        jws = await createContextCapsule({ holderPrivateKey: fromHex(k.walletPrivateKey), holderPublicKeyHex: k.walletAddress, cope: copeRefsOf(await textOrFile(a.cope)), note: await textOrFile(a.note), sdJwt, aud: a.aud ? String(a.aud) : undefined, nonce: a.nonce ? String(a.nonce) : undefined, ttlMs: minutes * 60_000, party });
+      } catch (e) { throw new ToolError(`Cannot make the capsule: ${(e as Error).message}.`, 'cappz-market capsule --help'); }
+      const claims: Record<string, unknown> = {};
+      if (sdJwt) for (const d of sdJwt.split('~').slice(1).filter(Boolean)) { const x = await decodeDisclosure(d); if (x) claims[x.name] = x.value; }
+      const v = await verifyContextCapsule(jws);
+      return { capsule: formatCapsule(jws, claims), holder: v.holder, state: v.state, claims: v.claims?.state ?? 'none disclosed', expiresAt: v.body ? new Date(v.body.exp * 1000).toISOString() : null, next: 'Paste the capsule text into the chat. It is signed, not secret: share only what you would say aloud there.' };
+    },
+  },
+  {
+    name: 'verify-capsule',
+    summary: 'Verify a context capsule someone pasted: who signed it, whether it is still valid, the COPE nodes it names, the identity claims and their state, and whether the named marketplace party declares that key.',
+    params: [
+      { name: 'capsule', type: 'string', description: 'The pasted capsule text (or just its signed block); @file reads a file.', required: true, positional: true },
+      { name: 'aud', type: 'string', description: 'The audience you expect (when you asked for the capsule).' },
+      { name: 'nonce', type: 'string', description: 'The nonce you gave (when you asked for the capsule).' },
+    ],
+    async run(a, o) {
+      const text = (await textOrFile(a.capsule)) ?? '';
+      if (!extractCapsule(text)) throw new ToolError('No capsule in that text.', 'Paste the whole block from -----BEGIN CAPPZ CONTEXT CAPSULE----- to -----END CAPPZ CONTEXT CAPSULE-----.');
+      const v = await verifyContextCapsule(text, { aud: a.aud ? String(a.aud) : undefined, nonce: a.nonce ? String(a.nonce) : undefined });
+      // The party's profile declares a wallet key: the capsule belongs to that party only when it is the same key.
+      let party: { id: string; state: 'declared-on-profile' | 'other-key' | 'no-declaration' | 'unknown-party' } | null = null;
+      if (v.body?.party && v.state !== 'malformed' && v.state !== 'bad-signature') {
+        const mk = await loadMarket(o);
+        const p = mk.state.parties.get(v.body.party);
+        const key = parseDidKey(v.body.holder)?.publicKeyHex.toLowerCase();
+        party = { id: v.body.party, state: !p ? 'unknown-party' : !p.keyDeclaration ? 'no-declaration' : p.keyDeclaration.walletAddress.toLowerCase() === key ? 'declared-on-profile' : 'other-key' };
+      }
+      return {
+        state: v.state, because: v.because, holder: v.holder ?? null,
+        signedBy: v.state === 'bad-signature' || v.state === 'malformed' ? 'nobody verifiable' : 'the holder key (proves who assembled it, not that its contents are true)',
+        party, validUntil: v.body ? new Date(v.body.exp * 1000).toISOString() : null, audience: v.body?.aud ?? null,
+        cope: { nodes: v.cope.refs, checked: 'named by the holder; look each up before relying on it' },
+        note: v.body?.note ?? null,
+        claims: v.claims ? { state: v.claims.state, because: v.claims.because, boundToHolder: v.claims.holderMatches, values: v.claims.holderMatches ? v.claims.claims : {}, issuer: v.claims.issuer ?? null, level: v.claims.evidence?.level ?? null } : null,
+      };
     },
   },
   {

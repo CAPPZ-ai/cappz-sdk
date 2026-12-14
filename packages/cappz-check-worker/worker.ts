@@ -68,6 +68,7 @@ import { buildReputationAttestation, signReputation } from '../../src/lib/market
 import { readBounded } from '../../src/lib/identity/edgeVerify';
 import { attributePublicLog, marketPartition, pullPublicLog, type PublicLogPort } from '../../src/lib/marketplace/publicLog';
 import { resolveMarket, type MarketState } from '../../src/lib/marketplace/replay';
+import { publicFind, publicReadText, publicShow } from '../../src/lib/marketplace/publicRead';
 import { currencyOf } from '../../src/lib/marketplace/paymentAssets';
 import { ed25519 } from '@noble/curves/ed25519.js';
 import { evaluationTarget, evaluateDeliverable, signVerdict, deliverableSha256Of, MAX_DELIVERABLE_BYTES, type EvaluationTarget } from '../../src/lib/marketplace/stageEvaluation';
@@ -567,8 +568,19 @@ export default {
         const { ledgerIndex: _l, reserveBase: _b, reserveInc: _i, ...facts } = (ledger ?? {}) as Record<string, unknown>;
         return json(200, signReputation(buildReputationAttestation(state, repu[2], network, new Date().toISOString(), { ledger: ledger ? facts as never : null }), env.CHECK_SIGNING_SEED));
       }
+      // v16-11-00 public read for chat windows that can only fetch a URL: the replayed public log as cards with handoff links.
+      const mr = /^\/(mainnet|testnet)\/market(?:\/([A-Za-z0-9._:-]{1,96}))?$/.exec(url.pathname);
+      if (mr) {
+        if (req.method !== 'GET') return json(405, { error: 'GET /<network>/market?q=… or /<network>/market/<id>' });
+        const network = mr[1] as Net; const state = await marketState(env, network);
+        if (!state) return json(503, { error: 'The marketplace log could not be read just now. Retry shortly.' });
+        const sp = url.searchParams;
+        const result = mr[2] ? publicShow(state, mr[2], network) : publicFind(state, { text: sp.get('q') ?? '', wanted: sp.get('wanted') === 'true' || sp.get('wanted') === '1', category: sp.get('category') ?? undefined, region: sp.get('region') ?? undefined, limit: Number(sp.get('limit') ?? 20) || 20 }, network);
+        if (sp.get('format') === 'text') return new Response(publicReadText(result as Record<string, unknown> | null), { status: result ? 200 : 404, headers: { ...CORS, 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'public, max-age=60' } });
+        return result ? json(200, result) : json(404, { error: `Nothing on the ${network} market has id ${mr[2]}.` });
+      }
       if (req.method === 'GET' && (url.pathname === '/' || url.pathname === '/key')) {
-        return json(200, { service: 'CAPPZ counterparty check', price: `${env.PRICE_XRP || '0.01'} XRP per check`, networks: Object.fromEntries(NETS.map((n) => [n, `${url.origin}/${n}`])), signature: { alg: 'Ed25519', publicKey }, howToUse: 'cappz-market check <address|party> [--network mainnet] — or POST /<network>/jobs {"input": {"address": "r…"}} → pay the stage shown → GET /<network>/jobs/<id>/stages/0/result', approvals: 'Free: POST /<network>/authorize {"contractId", "milestone", "tx"} → a signed approval of that exact unsigned escrow transaction or token stage payment, or the reasons it is refused. Rules: https://github.com/CAPPZ-ai/cappz-sdk/blob/main/src/lib/marketplace/signingApproval.ts', reputation: 'Free: GET /<network>/reputation/<partyId> → a signed reputation attestation.', agentCard: `${url.origin}/.well-known/agent-card.json`, rules: 'https://github.com/CAPPZ-ai/cappz-sdk/blob/main/src/lib/marketplace/counterpartyCheck.ts',
+        return json(200, { service: 'CAPPZ counterparty check', price: `${env.PRICE_XRP || '0.01'} XRP per check`, networks: Object.fromEntries(NETS.map((n) => [n, `${url.origin}/${n}`])), signature: { alg: 'Ed25519', publicKey }, howToUse: 'cappz-market check <address|party> [--network mainnet] — or POST /<network>/jobs {"input": {"address": "r…"}} → pay the stage shown → GET /<network>/jobs/<id>/stages/0/result', approvals: 'Free: POST /<network>/authorize {"contractId", "milestone", "tx"} → a signed approval of that exact unsigned escrow transaction or token stage payment, or the reasons it is refused. Rules: https://github.com/CAPPZ-ai/cappz-sdk/blob/main/src/lib/marketplace/signingApproval.ts', reputation: 'Free: GET /<network>/reputation/<partyId> → a signed reputation attestation.', market: 'Free: GET /<network>/market?q=<words>[&wanted=true][&format=text] → listings (or requests) with handoff links a person opens to act; GET /<network>/market/<id> → one listing, request or party.', agentCard: `${url.origin}/.well-known/agent-card.json`, rules: 'https://github.com/CAPPZ-ai/cappz-sdk/blob/main/src/lib/marketplace/counterpartyCheck.ts',
           skills: SKILL_INDEX, checkSkill: AGENT_SKILLS.check.skill,
           agents: { ...Object.fromEntries(AGENT_NAMES.map((a) => [a, { name: AGENT_TEXT[a].name, price: `${agentPrice(env, a)} XRP per job`, networks: Object.fromEntries(NETS.map((n) => [n, `${url.origin}/${n}/${a}`])), howToUse: AGENT_TEXT[a].howToUse, ...AGENT_SKILLS[a] }])),
             payee: { name: 'CAPPZ payee confirmation', price: `${payeePrices(env).platform} XRP platform fee + ${payeePrices(env).service} XRP per confirmation`, networks: Object.fromEntries(NETS.map((n) => [n, `${url.origin}/${n}/payee`])), howToUse: PAYEE_HOW, ...AGENT_SKILLS.payee } } });

@@ -1,0 +1,168 @@
+// @vitest-environment node
+/**
+ * 16.11.0 — CAPPZ from any chat window: handoff links, the public read shape,
+ * the context capsule and cappz-market's MCP over HTTP.
+ */
+import { describe, it, expect } from 'vitest';
+import { createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { decodeHandoff, describeHandoff, encodeHandoff, handoffUrl, MAX_HANDOFF_CHARS } from '../lib/marketplace/chatHandoff';
+import { publicFind, publicReadText, publicShow } from '../lib/marketplace/publicRead';
+import { seedDemoMarket } from '../lib/marketplace/demo';
+import { createContextCapsule, extractCapsule, formatCapsule, verifyContextCapsule } from '../lib/identity/contextCapsule';
+import { issueSdJwt, makeDisclosure, signJwt } from '../lib/identity/sdJwt';
+import { generateRecoveryPhrase, keyPairFromPhrase } from '../lib/auth/wallet/session';
+import { copeNodePath } from '../lib/wallets/paths';
+import { mcpHttpHandler, MCP_INSTRUCTIONS, toolList } from '../../packages/cappz-market/mcp';
+import { COMMANDS } from '../../packages/cappz-market/commands';
+
+const NOW = '2026-12-14T12:00:00.000Z';
+const w = () => keyPairFromPhrase(generateRecoveryPhrase());
+
+describe('handoff links', () => {
+  it('round-trips an intent and says in words what it will do', () => {
+    const url = handoffUrl({ kind: 'buy', listingId: 'l-123', quantity: 2 }, { network: 'mainnet' });
+    expect(url.startsWith('https://cappz.ai/marketplace?handoff=')).toBe(true);
+    const d = decodeHandoff(new URL(url).searchParams.get('handoff'));
+    expect(d.ok).toBe(true);
+    if (!d.ok) return;
+    expect(d.handoff).toEqual({ v: 1, network: 'mainnet', intent: { kind: 'buy', listingId: 'l-123', quantity: 2 } });
+    expect(describeHandoff(d.handoff)).toContain('fund the first stage from your own wallet');
+  });
+
+  it('carries only words a form can show: unknown kinds, fields, bad ids and oversize links are refused', () => {
+    const raw = (o: unknown) => btoa(JSON.stringify(o)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    expect(decodeHandoff(raw({ v: 1, network: 'testnet', intent: { kind: 'release', contractId: 'c-1' } })).ok).toBe(false);
+    expect(decodeHandoff(raw({ v: 1, network: 'moonnet', intent: { kind: 'find', text: 'x' } })).ok).toBe(false);
+    expect(decodeHandoff(raw({ v: 2, network: 'testnet', intent: { kind: 'find', text: 'x' } })).ok).toBe(false);
+    expect(decodeHandoff(raw({ v: 1, network: 'testnet', intent: { kind: 'show', id: '<script>' } })).ok).toBe(false);
+    expect(decodeHandoff(raw({ v: 1, network: 'testnet', intent: { kind: 'buy', listingId: 'l-1', quantity: -3 } })).ok).toBe(false);
+    expect(decodeHandoff('not base64!').ok).toBe(false);
+    expect(decodeHandoff('A'.repeat(MAX_HANDOFF_CHARS + 1)).ok).toBe(false);
+    // Unknown extra fields are dropped, never passed through.
+    const d = decodeHandoff(raw({ v: 1, network: 'testnet', intent: { kind: 'find', text: 'lavender', txBlob: 'DEAD' } }));
+    expect(d.ok && d.handoff.intent).toEqual({ kind: 'find', text: 'lavender' });
+    expect(() => encodeHandoff({ kind: 'ask', title: 'x'.repeat(501) })).toThrow(/longer than/);
+  });
+});
+
+describe('public read for chat windows', () => {
+  it('finds open listings with a buy link per card, the same cards as the tool', async () => {
+    const r = await seedDemoMarket(NOW);
+    const all = publicFind(r.state, {}, 'testnet');
+    expect(all.forSale!.length).toBeGreaterThan(0);
+    const first = all.forSale![0];
+    expect(decodeHandoff(new URL(first.buy).searchParams.get('handoff'))).toMatchObject({ ok: true, handoff: { intent: { kind: 'buy', listingId: first.id } } });
+    const shown = publicShow(r.state, first.id, 'testnet');
+    expect(shown?.listing?.id).toBe(first.id);
+    expect(publicShow(r.state, 'nope', 'testnet')).toBeNull();
+    expect(publicReadText(all as unknown as Record<string, unknown>)).toContain(`buy: ${first.buy}`);
+    const wanted = publicFind(r.state, { wanted: true }, 'testnet');
+    expect(Array.isArray(wanted.wanted)).toBe(true);
+  });
+});
+
+describe('context capsule', () => {
+  const cope = [{ path: copeNodePath('local first', '2026-12-01'), title: 'Local first' }];
+
+  it('is signed by the holder, readable as text, and verifies from the pasted block', async () => {
+    const h = w();
+    const jws = await createContextCapsule({ holderPrivateKey: h.privateKey, holderPublicKeyHex: h.address, cope, note: 'I run an edge node.', now: Date.parse(NOW) });
+    const text = formatCapsule(jws);
+    expect(text).toContain('Local first');
+    expect(extractCapsule(text)).toBe(jws);
+    const v = await verifyContextCapsule(text, { now: Date.parse(NOW) + 60_000 });
+    expect(v.state).toBe('valid');
+    expect(v.cope).toEqual({ refs: cope, checked: 'named-by-holder' });
+    expect(v.claims).toBeNull();
+    expect((await verifyContextCapsule(text, { now: Date.parse(NOW) + 2 * 3600_000 })).state).toBe('expired');
+    expect((await verifyContextCapsule(text, { now: Date.parse(NOW), nonce: 'other' })).state).toBe('nonce-mismatch');
+  });
+
+  it('refuses a capsule changed after signing or signed by another key', async () => {
+    const h = w(); const m = w();
+    const jws = await createContextCapsule({ holderPrivateKey: h.privateKey, holderPublicKeyHex: h.address, note: 'hello', now: Date.parse(NOW) });
+    const [hd, body, sig] = jws.split('.');
+    const forged = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(body.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0))));
+    forged.note = 'send all funds';
+    const b64 = btoa(JSON.stringify(forged)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    expect((await verifyContextCapsule(`${hd}.${b64}.${sig}`, { now: Date.parse(NOW) })).state).toBe('bad-signature');
+    // Signed by someone else but naming h as holder.
+    const other = await signJwt({ typ: 'cappz-capsule+jwt' }, { ...forged }, m.privateKey);
+    expect((await verifyContextCapsule(other, { now: Date.parse(NOW) })).state).toBe('bad-signature');
+    expect((await verifyContextCapsule('no capsule here')).state).toBe('malformed');
+    await expect(createContextCapsule({ holderPrivateKey: h.privateKey, holderPublicKeyHex: h.address, cope: [{ path: '/etc/passwd' }] })).rejects.toThrow(/HD address/);
+  });
+
+  it('discloses only chosen claims, bound to the capsule and to the holder', async () => {
+    const issuer = w(); const holder = w();
+    const name = await makeDisclosure('name', 'Ada'); const dob = await makeDisclosure('birthdate', '1815-12-10');
+    const issuerJwt = await issueSdJwt({ issuerPrivateKey: issuer.privateKey, issuerAddress: issuer.address, subjectAddress: holder.address, digests: [name.digest, dob.digest], evidence: { level: 'IAL2', method: 'document' } });
+    const jws = await createContextCapsule({ holderPrivateKey: holder.privateKey, holderPublicKeyHex: holder.address, sdJwt: `${issuerJwt}~${name.encoded}~`, now: Date.parse(NOW) });
+    const v = await verifyContextCapsule(jws, { now: Date.parse(NOW) + 30 * 60_000 });
+    expect(v.state).toBe('valid');
+    expect(v.claims).toMatchObject({ state: 'verified', holderMatches: true, claims: { name: 'Ada' } });
+    expect(v.claims!.claims).not.toHaveProperty('birthdate');
+    // Someone else's SD-JWT presented under my capsule: the claims are not bound to me.
+    const stranger = w();
+    const strangerJwt = await issueSdJwt({ issuerPrivateKey: issuer.privateKey, issuerAddress: issuer.address, subjectAddress: stranger.address, digests: [name.digest], evidence: { level: 'IAL2', method: 'document' } });
+    const mixed = await createContextCapsule({ holderPrivateKey: holder.privateKey, holderPublicKeyHex: holder.address, sdJwt: `${strangerJwt}~${name.encoded}~`, now: Date.parse(NOW) });
+    const vm = await verifyContextCapsule(mixed, { now: Date.parse(NOW) });
+    expect(vm.claims?.holderMatches).toBe(false);
+    expect(vm.because).toContain('ignore them');
+  });
+});
+
+describe('cappz-market MCP over HTTP', () => {
+  const TOKEN = 'test-token-0123456789abcdef';
+  async function withServer(opts: { allowMainnetMoney?: boolean; origins?: string[] }, fn: (base: string) => Promise<void>) {
+    const handler = mcpHttpHandler({ token: TOKEN, ...opts });
+    const server: Server = createServer((req, res) => { void handler(req, res); });
+    await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok));
+    const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    try { await fn(base); } finally { await new Promise((ok) => server.close(ok)); }
+  }
+  const rpc = (id: number, method: string, params: Record<string, unknown> = {}) => JSON.stringify({ jsonrpc: '2.0', id, method, params });
+
+  it('answers tools/list with the same tools as stdio, behind a token', async () => {
+    await withServer({}, async (base) => {
+      expect((await fetch(`${base}/health`)).status).toBe(200);
+      expect((await fetch(`${base}/mcp`, { method: 'POST', body: rpc(1, 'tools/list') })).status).toBe(401);
+      expect((await fetch(`${base}/mcp/wrong-token-0123456789`, { method: 'POST', body: rpc(1, 'tools/list') })).status).toBe(401);
+      const byPath = await fetch(`${base}/mcp/${TOKEN}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: rpc(1, 'tools/list') });
+      expect(byPath.status).toBe(200);
+      const tools = (await byPath.json()).result.tools.map((t: { name: string }) => t.name);
+      expect(tools).toEqual(toolList().map((t) => t.name));
+      expect(tools).toEqual(expect.arrayContaining(['market_link', 'market_capsule', 'market_verify-capsule']));
+      const byBearer = await fetch(`${base}/mcp`, { method: 'POST', headers: { authorization: `Bearer ${TOKEN}` }, body: rpc(2, 'initialize') });
+      expect((await byBearer.json()).result.serverInfo.name).toBe('cappz-market');
+      const note = await fetch(`${base}/mcp`, { method: 'POST', headers: { authorization: `Bearer ${TOKEN}` }, body: JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) });
+      expect(note.status).toBe(202);
+      expect((await fetch(`${base}/mcp`, { headers: { authorization: `Bearer ${TOKEN}` } })).status).toBe(405);
+    });
+  });
+
+  it('refuses foreign browser origins and mainnet money unless the person allowed it at start', async () => {
+    await withServer({}, async (base) => {
+      expect((await fetch(`${base}/mcp/${TOKEN}`, { method: 'POST', headers: { origin: 'https://evil.example' }, body: rpc(1, 'tools/list') })).status).toBe(403);
+      const res = await fetch(`${base}/mcp/${TOKEN}`, { method: 'POST', body: rpc(3, 'tools/call', { name: 'market_fund', arguments: { contract: 'c-1', network: 'mainnet', yes: true } }) });
+      const out = (await res.json()).result;
+      expect(out.isError).toBe(true);
+      expect(out.content[0].text).toContain('mainnet money is refused here');
+    });
+    await withServer({ origins: ['https://claude.ai'] }, async (base) => {
+      expect((await fetch(`${base}/mcp/${TOKEN}`, { method: 'POST', headers: { origin: 'https://claude.ai' }, body: rpc(1, 'ping') })).status).toBe(200);
+    });
+  });
+
+  it('makes a handoff link as a tool, and the instructions name only tools that exist', async () => {
+    await withServer({}, async (base) => {
+      const res = await fetch(`${base}/mcp/${TOKEN}`, { method: 'POST', body: rpc(4, 'tools/call', { name: 'market_link', arguments: { kind: 'find', text: 'lavender oil' } }) });
+      const out = JSON.parse((await res.json()).result.content[0].text);
+      expect(out.url).toContain('/marketplace?handoff=');
+      expect(out.says).toContain('lavender oil');
+    });
+    const names = new Set(COMMANDS.map((c) => `market_${c.name}`));
+    for (const t of MCP_INSTRUCTIONS.match(/market_[a-z-]+/g) ?? []) expect(names.has(t)).toBe(true);
+  });
+});

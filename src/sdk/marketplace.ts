@@ -50,3 +50,6 @@ export * from '../lib/treasury/vaultGuard';
 export * from '../lib/treasury/keyExposure';
 // 15.49.4 — which reading of an XRPL seed controls a recorded account (xrpl 4 read secp256k1 seeds as Ed25519).
 export * from '../lib/xrpl/seedWallet';
+// 16.11.0 — chat windows: handoff links (an intent a person opens and confirms) and the public read shape (cards with handoff links).
+export * from '../lib/marketplace/chatHandoff';
+export * from '../lib/marketplace/publicRead';

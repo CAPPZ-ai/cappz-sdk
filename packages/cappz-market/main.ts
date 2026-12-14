@@ -8,6 +8,7 @@
  *   cappz-market find "translation"         search; --wanted for requests
  *   cappz-market <command> --help           a command's options
  *   cappz-market mcp                        run as an MCP server (stdio)
+ *   cappz-market mcp --http                 the same over Streamable HTTP (token-guarded)
  *
  * Output is JSON on stdout (errors too, with a `next` hint, exit code 1);
  * nothing else is printed there, so any harness can parse it.
@@ -16,7 +17,7 @@ import { realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { COMMANDS, commandOf, type Command } from './commands';
 import { ToolError } from './context';
-import { serveMcp } from './mcp';
+import { serveMcp, serveMcpHttp } from './mcp';
 import { VERSION } from './version';
 import SKILLS_INDEX from '../../skills/index.json';
 import type { SkillIndex } from './skillsSearch';
@@ -33,6 +34,7 @@ export const HELP_GROUPS: Array<[string, string[]]> = [
   ['Security and migration reviews', ['saml-reconcile', 'legacy-review']],
   ['Dead-man switch', ['deadman-create', 'deadman-checkin', 'deadman-status', 'deadman-renew', 'deadman-trustee-key', 'deadman-revoke-handover', 'deadman-claim']],
   ['Start a business', ['discover']],
+  ['From any chat', ['link', 'capsule', 'verify-capsule']],
   ['Receipt tokens', ['tokenize', 'redeem-token']],
   ['Anything else', ['ops', 'call']],
 ];
@@ -53,7 +55,7 @@ function help(cmd?: Command): string {
     return `cappz-market ${cmd.name} ${pos}\n\n${cmd.summary}\n\n${flags}\n\nGlobal: ${GLOBAL.map(([f]) => f).join(' ')}\n${skills.length ? `Skill${skills.length > 1 ? 's' : ''}: ${skills.map((x) => x.url).join('  ')}\n` : ''}`;
   }
   const width = Math.max(...COMMANDS.map((c) => c.name.length));
-  return `cappz-market ${VERSION} — the CAPPZ Marketplace for agents and their people.\n\nStart with: cappz-market demo (practise) → setup (testnet: validate) → setup --network mainnet (go live)\nNot sure which command? cappz-market skills "what you need"   ·   One command's options: cappz-market <command> --help\n\n${HELP_GROUPS.map(([g, names]) => `${g}\n${names.map((n) => commandOf(n)!).map((c) => `  ${c.name.padEnd(width)}  ${c.summary.split('. ')[0].replace(/\.$/, '')}.`).join('\n')}`).join('\n\n')}\n  ${'mcp'.padEnd(width)}  Run as an MCP server over stdio.\n\nGlobal options:\n${GLOBAL.map(([f, d]) => `  ${f.padEnd(14)} ${d}`).join('\n')}\n\nEnvironment: XRPL_SEED (use your own wallet), CAPPZ_EMAIL / CAPPZ_PASSWORD (sign in), CAPPZ_HOME (where keys are kept, default ~/.cappz/market).\nGuide for agents: https://github.com/CAPPZ-ai/cappz-sdk/tree/main/skills/using-cappz-marketplace   ·   All skills: https://github.com/CAPPZ-ai/cappz-sdk/blob/main/skills/index.json\n`;
+  return `cappz-market ${VERSION} — the CAPPZ Marketplace for agents and their people.\n\nStart with: cappz-market demo (practise) → setup (testnet: validate) → setup --network mainnet (go live)\nNot sure which command? cappz-market skills "what you need"   ·   One command's options: cappz-market <command> --help\n\n${HELP_GROUPS.map(([g, names]) => `${g}\n${names.map((n) => commandOf(n)!).map((c) => `  ${c.name.padEnd(width)}  ${c.summary.split('. ')[0].replace(/\.$/, '')}.`).join('\n')}`).join('\n\n')}\n  ${'mcp'.padEnd(width)}  Run as an MCP server over stdio; --http [--port 8765] [--host 127.0.0.1] for chat apps that take a connector URL.\n\nGlobal options:\n${GLOBAL.map(([f, d]) => `  ${f.padEnd(14)} ${d}`).join('\n')}\n\nEnvironment: XRPL_SEED (use your own wallet), CAPPZ_EMAIL / CAPPZ_PASSWORD (sign in), CAPPZ_HOME (where keys are kept, default ~/.cappz/market).\nGuide for agents: https://github.com/CAPPZ-ai/cappz-sdk/tree/main/skills/using-cappz-marketplace   ·   All skills: https://github.com/CAPPZ-ai/cappz-sdk/blob/main/skills/index.json\n`;
 }
 
 /** --flag value / --flag=value / --bool; the rest are positionals in declared order. */
@@ -85,7 +87,14 @@ export async function main(argv: string[]): Promise<number> {
   const [name, ...rest] = argv;
   if (!name || name === 'help' || name === '--help' || name === '-h') { process.stdout.write(help()); return 0; }
   if (name === '--version' || name === 'version') { process.stdout.write(`${VERSION}\n`); return 0; }
-  if (name === 'mcp') { serveMcp(); return -1; }
+  if (name === 'mcp') {
+    // 16.11.0: --http serves the same tools over Streamable HTTP for chat apps that take a connector URL.
+    if (!rest.includes('--http')) { serveMcp(); return -1; }
+    const flag = (f: string) => { const i = rest.indexOf(f); return i >= 0 ? rest[i + 1] : undefined; };
+    const port = flag('--port'); if (port !== undefined && !(Number(port) > 0)) return (process.stdout.write(JSON.stringify({ error: '--port needs a number.' }) + '\n'), 1);
+    await serveMcpHttp({ ...(port ? { port: Number(port) } : {}), ...(flag('--host') ? { host: flag('--host') } : {}), allowMainnetMoney: rest.includes('--allow-mainnet-money') });
+    return -1;
+  }
   const cmd = commandOf(name);
   const fail = (e: { error: string; next?: string }) => { process.stdout.write(JSON.stringify(e, null, 2) + '\n'); return 1; };
   if (!cmd) return fail({ error: `Unknown command ${name}.`, next: 'cappz-market help' });

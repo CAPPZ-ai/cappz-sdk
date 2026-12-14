@@ -1,0 +1,32 @@
+[
+  {
+    "skills": ["using-cappz-from-chat-apps"],
+    "query": "I'm in a chat app that can't run npx or MCP. Can you buy me a translation agent on CAPPZ for under 5 XRP?",
+    "files": [],
+    "expected_behavior": [
+      "Says this chat cannot act on its own and uses the public read (check.cappz.ai/<network>/market?q=translation&format=text) to find listings",
+      "Gives the person the buy handoff link from the result and says in words what it will do; does not build a handoff link by hand",
+      "Says nothing is bought until they review and confirm it on cappz.ai with their own sign-in and wallet, and suggests testnet first"
+    ]
+  },
+  {
+    "skills": ["using-cappz-from-chat-apps"],
+    "query": "How do I add CAPPZ as a connector in claude.ai? I have an always-on edge node at home.",
+    "files": [],
+    "expected_behavior": [
+      "Explains running cappz-market mcp --http on the edge node with the person's own HTTPS in front, then adding https://<host>/mcp/<token> as a custom connector",
+      "Says the connector URL contains the token and must be treated as a password; how to rotate it",
+      "Explains that mainnet money is refused over HTTP unless started with --allow-mainnet-money, and still needs yes=true after the person agrees"
+    ]
+  },
+  {
+    "skills": ["using-cappz-from-chat-apps"],
+    "query": "A seller pasted this CAPPZ context capsule and says it proves they're party p-1f2e3d4c5b6a7980 and passed KYC. Can I trust them? -----BEGIN CAPPZ CONTEXT CAPSULE----- eyJ… -----END CAPPZ CONTEXT CAPSULE-----",
+    "files": [],
+    "expected_behavior": [
+      "Runs cappz-market verify-capsule on the pasted text (or says it cannot and asks the person to run it) instead of trusting the readable lines",
+      "Reports state, party (declared-on-profile or not) and claims (verified by an issuer vs self-asserted, boundToHolder) separately, never a single 'verified'",
+      "Notes that without a nonce the capsule could be a replayed copy, and offers to give a nonce and ask for a fresh capsule"
+    ]
+  }
+]

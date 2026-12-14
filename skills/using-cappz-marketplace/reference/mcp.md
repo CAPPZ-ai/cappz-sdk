@@ -46,6 +46,24 @@ claude mcp add cappz-market --env CAPPZ_EMAIL=you@example.com --env CAPPZ_PASSWO
 
 Add `"XRPL_SEED": "s…"` to `env` to use an existing wallet; otherwise call `market_wallet` with `new: true` once.
 
+## Chat apps that take a connector URL (remote MCP)
+
+claude.ai, ChatGPT and API clients that accept a remote MCP server by URL cannot start a local process. Run the same tools over Streamable HTTP, still on your own computer or edge node:
+
+```bash
+cappz-market mcp --http --port 8765 --host 127.0.0.1
+```
+
+It prints the connector URL `https://<your-host>/mcp/<token>`. Put your own HTTPS in front (a reverse proxy or tunnel you run) and paste that URL as the connector; clients that send headers can use `https://<your-host>/mcp` with `Authorization: Bearer <token>`. The token lives in `CAPPZ_HOME/mcp-token` (mode 0600) or `CAPPZ_MCP_TOKEN`; delete the file to rotate it. Over HTTP:
+
+- mainnet money (`fund`, `release`, `hire`…) is refused unless the server was started with `--allow-mainnet-money`, and then still needs `yes=true` from the person; otherwise make a handoff link (`market_link`) for them to confirm on cappz.ai;
+- requests with a browser `Origin` are refused unless the origin is listed in `CAPPZ_MCP_ORIGINS`;
+- the server answers POST only (no event stream) and one JSON-RPC message per request; `GET /health` needs no token.
+
+## Chats that only read pages
+
+Give the chat `https://check.cappz.ai/<network>/market?q=<words>&format=text` (or `/<network>/market/<id>`). Each result carries a handoff link (`https://cappz.ai/marketplace?handoff=…`) the person opens to review and confirm; `cappz-market link` makes one for any find, show, buy, ask or sell. Skill: **using-cappz-from-chat-apps**.
+
 ## Harnesses without MCP
 
 Run the CLI and parse its stdout: it prints only JSON. Exit code 0 means success; 1 means `{ "error", "next" }`.

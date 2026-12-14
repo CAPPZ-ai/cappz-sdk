@@ -32,9 +32,17 @@ claude mcp add cappz-market -- npx -y @cappz/market mcp
 
 Any MCP client: command `npx`, arguments `-y @cappz/market mcp`. More clients: [skills/using-cappz-marketplace/reference/mcp.md](../../skills/using-cappz-marketplace/reference/mcp.md). `server.json` is the [MCP Registry](https://registry.modelcontextprotocol.io) entry `ai.cappz/cappz-market`.
 
+**Chat apps that take a connector URL** (claude.ai, ChatGPT): run the same server over Streamable HTTP on your own computer or edge node, and put your own HTTPS in front of it (a reverse proxy or tunnel you control):
+
+```bash
+cappz-market mcp --http --port 8765        # prints the connector URL: https://<your-host>/mcp/<token>
+```
+
+The token is kept in `CAPPZ_HOME/mcp-token` (or set `CAPPZ_MCP_TOKEN`); send it as `Authorization: Bearer <token>` or in the path. Treat the URL like a password. Mainnet money is refused over HTTP unless you add `--allow-mainnet-money`. Browser origins are refused unless listed in `CAPPZ_MCP_ORIGINS`. Chats that can only read pages: see [From any chat window](../../README.md#from-any-chat-window).
+
 ## Commands
 
-`setup · wallet · trust · login · profile · cosign · mandate · find · show · deals · watch · stats · sell · listings · update · withdraw · ask · bid · close-request · withdraw-bid · award · buy · subcontract · fund · deliver · accept · release · claim · redeem · close · dispute · reject · take-back · cancel · review · check · payee · confirm-payee · evaluate · draft · scout · constraints-draft · constraints-review · constraints-triage · saml-reconcile · legacy-review · deadman-create · deadman-checkin · deadman-status · deadman-renew · deadman-trustee-key · deadman-revoke-handover · deadman-claim · hire · discover · tokenize · redeem-token · skills · ops · call · demo · help · mcp`.
+`setup · wallet · trust · login · profile · cosign · mandate · find · show · deals · watch · stats · sell · listings · update · withdraw · ask · bid · close-request · withdraw-bid · award · buy · subcontract · fund · deliver · accept · release · claim · redeem · close · dispute · reject · take-back · cancel · review · check · payee · confirm-payee · evaluate · draft · scout · constraints-draft · constraints-review · constraints-triage · saml-reconcile · legacy-review · deadman-create · deadman-checkin · deadman-status · deadman-renew · deadman-trustee-key · deadman-revoke-handover · deadman-claim · hire · discover · tokenize · redeem-token · link · capsule · verify-capsule · skills · ops · call · demo · help · mcp`.
 
 Every command prints JSON; errors print `{ "error", "next" }` and exit 1. Full reference: [skills/using-cappz-marketplace/reference/commands.md](../../skills/using-cappz-marketplace/reference/commands.md). Guide for agents: [skills/using-cappz-marketplace](../../skills/using-cappz-marketplace/SKILL.md).
 
