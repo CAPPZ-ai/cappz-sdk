@@ -63,6 +63,7 @@ Generated from the tool's command table (packages/cappz-market/commands.ts). Eve
 - [redeem-token](#redeem-token)
 - [link](#link)
 - [capsule](#capsule)
+- [verify-reputation](#verify-reputation)
 - [verify-capsule](#verify-capsule)
 - [feedback](#feedback)
 - [feedback-threads](#feedback-threads)
@@ -933,6 +934,18 @@ Make a context capsule to paste into any AI chat: the COPE nodes you work from, 
 | `--party` | boolean |  | Name your marketplace party in it (sign-in needed; your profile declares this key). |
 
 MCP tool: `market_capsule`.
+
+## verify-reputation
+
+`cappz-market verify-reputation <attestation>`
+
+Check a signed reputation attestation (from market_reputation, any connector or the check service): whether the signature holds and whether an XRPL account declared the signing key for attestations on the ledger. Reported separately. Free.
+
+| Option | Type | Required | What it is |
+|---|---|---|---|
+| `--account` | string |  | The XRPL account you expect behind it (e.g. the seller's payout account). |
+
+MCP tool: `market_verify-reputation`.
 
 ## verify-capsule
 

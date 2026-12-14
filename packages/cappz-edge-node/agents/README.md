@@ -227,6 +227,9 @@ A node can also serve the CAPPZ Marketplace's keyless MCP connector, the same co
 
 1. Start it (Node.js 20 or newer): `npx -y @cappz/market@16.14.0 connector --port 8766` (listens on 127.0.0.1). For a Startup shortcut: `cmd.exe /c npx -y @cappz/market@16.14.0 connector --port 8766`.
 2. Optional, to sign reputation attestations: set `CAPPZ_CONNECTOR_SIGNING_SEED` to 64 hex characters of a fresh Ed25519 seed (never a wallet seed; back it up). Its public key is shown at `GET /health`. Without it, `market_reputation` says this server signs none.
+   16.15.0, to bind that key to your payout account: declare it on the ledger for purpose `attestation`, the same way as the node key (one AccountSet signed in Xaman; it changes nothing on the account):
+   `deno run --config deno.json --allow-read --allow-write --allow-env --allow-net --allow-run packages/cappz-edge-node/tools/declare-node-key.ts --ledger --key <public key from /health> --purposes attestation --account <payout account> --out <node folder>/data/attestation-key.json --xaman-env <node folder>/xaman.env`
+   Then set `CAPPZ_CONNECTOR_KEY_DECLARATION=xrpl:mainnet:<transaction hash>` and restart the connector: every attestation names the declaration, and `/health` shows it. Anyone checks one with `npx -y @cappz/market verify-reputation @attestation.json --account <payout account>`. A declaration lasts at most 90 days: renew it before it expires, as for the node key.
 3. Publish it with Caddy:
 
 ```

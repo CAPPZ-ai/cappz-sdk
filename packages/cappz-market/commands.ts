@@ -2034,6 +2034,21 @@ export const COMMANDS: Command[] = [
     },
   },
   {
+    name: 'verify-reputation',
+    summary: 'Check a signed reputation attestation (from market_reputation, any connector or the check service): whether the signature holds and whether an XRPL account declared the signing key for attestations on the ledger. Reported separately. Free.',
+    params: [
+      { name: 'attestation', type: 'string', description: 'The attestation JSON, or @file.', required: true, positional: true },
+      { name: 'account', type: 'string', description: 'The XRPL account you expect behind it (e.g. the seller\'s payout account).' },
+    ],
+    async run(a) {
+      let signed: unknown;
+      try { signed = JSON.parse((await textOrFile(a.attestation)) ?? ''); } catch { throw new ToolError('That is not JSON: pass the attestation as printed, or @file.'); }
+      const { checkAttestationSigner } = await import('../../src/lib/marketplace/attestationSigner');
+      const r = await checkAttestationSigner(signed as never, { ...(a.account ? { expectAccount: str(a, 'account') } : {}) });
+      return { ...r, ...(r.signer.state !== 'declared' ? { next: 'Without a ledger declaration the facts are only as good as the server you asked. The check service (https://check.cappz.ai) signs with the CAPPZ key in the discovery document.' } : {}) };
+    },
+  },
+  {
     name: 'verify-capsule',
     summary: 'Verify a context capsule someone pasted: who signed it, whether it is still valid, the COPE nodes it names, the identity claims and their state, and whether the named marketplace party declares that key.',
     params: [

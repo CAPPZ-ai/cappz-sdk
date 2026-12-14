@@ -14,6 +14,8 @@
  *     packages/cappz-edge-node/tools/declare-node-key.ts \
  *     --env <node folder>/node.env --out <node folder>/data/key-declarations.json \
  *     [--purposes signing,hello] [--days 90] [--expect rPayoutAddress]
+ *   16.15.0: --key <64 hex> declares another Ed25519 key than CAPPZ_NODE_PUB, and --purposes attestation (on its own)
+ *   declares a reputation-attestation key (the connector's: its /health shows the public key).
  *   … declare-node-key.ts --check --env node.env --out key-declarations.json   (no seed; prints the state)
  *   … declare-node-key.ts --revoke --env node.env --out key-declarations.json  (signs revocations into key-revocations.json)
  *
@@ -71,13 +73,16 @@ const die = (m: string, code = 1): never => {
 const say = (m: string) => (asJson ? console.error(m) : console.log(m));
 
 if (!out) die('--out <path to key-declarations.json> is required');
-if (purposes.some((p) => p !== 'signing' && p !== 'hello')) die('--purposes takes signing and/or hello');
+if (purposes.some((p) => p !== 'signing' && p !== 'hello' && p !== 'attestation')) die('--purposes takes signing, hello and/or attestation');
+if (purposes.includes('attestation') && purposes.length > 1) die('declare an attestation key on its own (--purposes attestation): one key, one job');
 if (!(days > 0 && days <= 90)) die('--days must be 1–90 (KeyZ declarations last at most 90 days; renew before they expire)');
 
-let nodePub = Deno.env.get('CAPPZ_NODE_PUB') ?? '';
-if (envFile) for (const l of (await Deno.readTextFile(envFile)).split(/\r?\n/)) { const m = /^\s*CAPPZ_NODE_PUB=(.*)$/.exec(l); if (m) nodePub = m[1].trim(); }
+// 16.15.0 --key: declare another Ed25519 key than the node's (e.g. the connector's attestation key, the public key its /health shows).
+const givenKey = opt('key');
+let nodePub = givenKey ?? Deno.env.get('CAPPZ_NODE_PUB') ?? '';
+if (envFile && !givenKey) for (const l of (await Deno.readTextFile(envFile)).split(/\r?\n/)) { const m = /^\s*CAPPZ_NODE_PUB=(.*)$/.exec(l); if (m) nodePub = m[1].trim(); }
 nodePub = nodePub.toLowerCase();
-if (!/^[0-9a-f]{64}$/.test(nodePub)) die('no CAPPZ_NODE_PUB (64 hex) in --env or the environment');
+if (!/^[0-9a-f]{64}$/.test(nodePub)) die(givenKey ? '--key takes a 64-hex Ed25519 public key' : 'no CAPPZ_NODE_PUB (64 hex) in --env or the environment');
 
 const revPath = out!.replace(/[^\\/]*$/, 'key-revocations.json');
 async function readList<T>(path: string): Promise<T[]> {

@@ -45,7 +45,8 @@ import { signCanonical, verifyCanonical, type SigningKey } from '../sync/helloSi
 import { canonicalJson, sha256HexOf } from './canonical.ts';
 import { ml_dsa65 } from '@noble/post-quantum/ml-dsa.js';
 
-export type KeyPurpose = 'hello' | 'tls' | 'signing' | 'encryption' | 'pq-anchor';
+/** 16.15.0 'attestation': the key signs attestations about others (reputation), never receipts or transactions. */
+export type KeyPurpose = 'hello' | 'tls' | 'signing' | 'encryption' | 'pq-anchor' | 'attestation';
 export type KeyAlgorithm = 'ed25519' | 'p256' | 'secp256k1' | 'x25519' | 'p256+ml-kem-768' | 'ml-dsa-65';
 
 /**

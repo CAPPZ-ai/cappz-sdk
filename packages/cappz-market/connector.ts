@@ -38,6 +38,8 @@ export interface ConnectorOptions {
   host?: string;
   /** Ed25519 seed (64 hex) for reputation attestations only; never a wallet seed. */
   signingSeed?: string;
+  /** 16.15.0: the ledger declaration of the attestation key, "xrpl:<network>:<tx hash>" (declare-node-key.ts --key … --purposes attestation --ledger). */
+  keyDeclaration?: string;
   /** Where handoff links point (default https://cappz.ai). */
   base?: string;
   /** Test seam: read one network's public log. */
@@ -49,6 +51,7 @@ export interface ConnectorOptions {
 /** The connector's request handler: a fetch-style function, so tests and other hosts can call it directly. */
 export function connectorHandler(o: ConnectorOptions = {}) {
   if (o.signingSeed !== undefined && !SEED.test(o.signingSeed)) throw new Error('The attestation seed must be 64 hex characters (an Ed25519 seed, never a wallet seed).');
+  if (o.keyDeclaration !== undefined && !/^xrpl:(mainnet|testnet|devnet):[0-9A-Fa-f]{64}$/.test(o.keyDeclaration)) throw new Error('The key declaration is xrpl:<network>:<transaction hash>.');
   const read = o.entries ?? (async (n: Net) => (await publicEntries({ network: n })).entries);
   const facts = o.accountFacts ?? readAccountFacts;
   const signingKey = o.signingSeed ? Buffer.from(ed25519.getPublicKey(Buffer.from(o.signingSeed, 'hex'))).toString('hex') : null;
@@ -75,7 +78,8 @@ export function connectorHandler(o: ConnectorOptions = {}) {
         const acct = state.parties.get(id)?.xrplAccount;
         const ledger = acct ? await facts(n as Net, acct).catch((e: Error) => ({ address: acct, activated: null, balanceXrp: null, ownedObjects: null, flags: null, regularKey: null, firstSeen: null, lastActive: null, error: e.message })) : null;
         const { ledgerIndex: _l, reserveBase: _b, reserveInc: _i, ...rest } = (ledger ?? {}) as Record<string, unknown>;
-        return signReputation(buildReputationAttestation(state, id, n, new Date().toISOString(), { ledger: ledger ? rest as never : null }), o.signingSeed!);
+        const signed = signReputation(buildReputationAttestation(state, id, n, new Date().toISOString(), { ledger: ledger ? rest as never : null }), o.signingSeed!);
+        return o.keyDeclaration ? { ...signed, signerDeclaration: o.keyDeclaration } : signed;
       },
     } : {}),
     skills: SKILLS_INDEX as SkillIndex,
@@ -89,7 +93,7 @@ export function connectorHandler(o: ConnectorOptions = {}) {
     const url = new URL(req.url);
     if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS });
     if (url.pathname === '/mcp') return hostedMarketMcpResponse(req, deps, CORS);
-    if (req.method === 'GET' && url.pathname === '/health') return json(200, { ok: true, service: 'cappz-market connector', version: VERSION, keyless: true, reputation: signingKey ? { alg: 'Ed25519', publicKey: signingKey } : 'not signed' });
+    if (req.method === 'GET' && url.pathname === '/health') return json(200, { ok: true, service: 'cappz-market connector', version: VERSION, keyless: true, reputation: signingKey ? { alg: 'Ed25519', publicKey: signingKey, declaration: o.keyDeclaration ?? null, check: 'npx -y @cappz/market verify-reputation @attestation.json' } : 'not signed' });
     const mr = url.pathname.match(/^\/(mainnet|testnet)\/market(?:\/([A-Za-z0-9._-]{1,80}))?\/?$/);
     if (req.method === 'GET' && mr) {
       const network = mr[1] as Net;
@@ -126,7 +130,8 @@ export async function serveConnector(o: ConnectorOptions = {}): Promise<Server> 
   const port = o.port ?? Number(process.env.CAPPZ_CONNECTOR_PORT ?? 8766);
   const host = o.host ?? process.env.CAPPZ_CONNECTOR_HOST ?? '127.0.0.1';
   const seed = o.signingSeed ?? (process.env.CAPPZ_CONNECTOR_SIGNING_SEED || undefined);
-  const handle = connectorHandler({ ...o, ...(seed ? { signingSeed: seed } : {}) });
+  const decl = o.keyDeclaration ?? (process.env.CAPPZ_CONNECTOR_KEY_DECLARATION || undefined);
+  const handle = connectorHandler({ ...o, ...(seed ? { signingSeed: seed } : {}), ...(decl ? { keyDeclaration: decl } : {}) });
   const origin = `http://${host}:${port}`;
   const server = createServer((req, res) => {
     void (async () => {
@@ -138,7 +143,7 @@ export async function serveConnector(o: ConnectorOptions = {}): Promise<Server> 
   process.stderr.write([
     `cappz-market ${VERSION} marketplace connector (keyless) on ${origin}/mcp`,
     'It holds no key and never signs, publishes or moves money; publish it behind your own HTTPS (e.g. Caddy: /mcp, /mainnet/market* and /testnet/market* to this port).',
-    `Reputation attestations: ${seed ? 'signed with CAPPZ_CONNECTOR_SIGNING_SEED (its public key is at GET /health)' : 'not signed (set CAPPZ_CONNECTOR_SIGNING_SEED to an Ed25519 seed, never a wallet seed)'}`,
+    `Reputation attestations: ${seed ? `signed with CAPPZ_CONNECTOR_SIGNING_SEED (its public key is at GET /health); ${decl ? `key declared on the ledger at ${decl}` : 'key not declared on the ledger yet (declare-node-key.ts --key <public key> --purposes attestation --ledger, then set CAPPZ_CONNECTOR_KEY_DECLARATION)'}` : 'not signed (set CAPPZ_CONNECTOR_SIGNING_SEED to an Ed25519 seed, never a wallet seed)'}`,
     '',
   ].join('\n'));
   return server;

@@ -54,7 +54,8 @@ export interface ReputationAttestation {
   rules: string;
 }
 
-export interface SignedReputation { attestation: ReputationAttestation; signature: { alg: 'Ed25519'; publicKey: string; value: string } }
+/** 16.15.0 signerDeclaration: where the signer's key is declared for 'attestation' ("xrpl:<network>:<tx hash>", a cappz/keyz AccountSet by the attester's account); not signed itself: the ledger is the evidence. */
+export interface SignedReputation { attestation: ReputationAttestation; signature: { alg: 'Ed25519'; publicKey: string; value: string }; signerDeclaration?: string }
 
 /** The rules: pure, over the facts in the attestation, so anyone can re-run them. */
 export function reputationVerdict(market: ReputationAttestation['market'], ledger: AccountFacts | null, uptime: UptimeReport | null): ReputationAttestation['verdict'] {
