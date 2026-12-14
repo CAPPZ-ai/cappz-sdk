@@ -179,7 +179,7 @@ describe('the marketplace\'s hosted MCP server (keyless marketplace service)', (
     const r = await seedDemoMarket(NOW);
     const deps = { state: async () => r.state, skills, version: '0.0.0' };
     const list = await (await hostedMarketMcpResponse(post({ jsonrpc: '2.0', id: 1, method: 'tools/list' }), deps)).json();
-    expect(list.result.tools.map((t: { name: string }) => t.name)).toEqual(['market_find', 'market_show', 'market_link', 'market_verify-capsule', 'market_reputation', 'market_fees', 'market_stats', 'market_skills']);
+    expect(list.result.tools.map((t: { name: string }) => t.name)).toEqual(['market_find', 'market_show', 'market_link', 'market_verify-capsule', 'market_reputation', 'market_fees', 'market_stats', 'market_session', 'market_session-check', 'market_skills']);
     const local = new Set(COMMANDS.filter((c) => c.money).map((c) => `market_${c.name}`));
     for (const t of list.result.tools) expect(local.has(t.name)).toBe(false);
     const init = await (await hostedMarketMcpResponse(post({ jsonrpc: '2.0', id: 2, method: 'initialize', params: {} }), deps)).json();
@@ -245,11 +245,11 @@ describe('cappz-market connector: the keyless connector on anyone\'s own node (1
   const rpc = (h: (r: Request) => Promise<Response>, name: string, args: Record<string, unknown>) =>
     h(new Request('http://node.local/mcp', { method: 'POST', body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }) })).then((r) => r.json()).then((j) => ({ ...j.result, out: JSON.parse(j.result.content[0].text) }));
 
-  it('serves the same 8 tools, the public read and health, reading the public log once per minute', async () => {
+  it('serves the same 10 tools, the public read and health, reading the public log once per minute', async () => {
     let reads = 0;
     const h = connectorHandler({ entries: async () => { reads++; return entriesOf(); } });
     const list = await (await h(new Request('http://node.local/mcp', { method: 'POST', body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }) }))).json();
-    expect(list.result.tools).toHaveLength(8);
+    expect(list.result.tools).toHaveLength(10);
     expect((await rpc(h, 'market_find', { text: 'translation' })).isError).toBeFalsy();
     const text = await (await h(new Request('http://node.local/testnet/market?q=translation&format=text'))).text();
     expect(text).toContain('/marketplace?handoff=');

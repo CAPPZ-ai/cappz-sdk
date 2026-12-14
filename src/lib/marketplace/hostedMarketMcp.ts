@@ -25,6 +25,8 @@ import { agentKeyState } from './agentKeys';
 import { marketUsage, formatAmounts, USAGE_PERIODS, type UsagePeriod } from './usage';
 import type { PublicEntry } from './publicLog';
 import { searchSkills, type SkillIndex } from '../../../packages/cappz-market/skillsSearch';
+import { checkSession, checkSessionUse } from './chatSession';
+import type { Rpc as XrplRpc } from '../../../packages/cappz-edge-node/agents/ledgerKeyz';
 
 export const HOSTED_MCP_NAME = 'cappz-marketplace';
 export const HOSTED_MCP_MAX_BODY = 256 * 1024;
@@ -42,11 +44,14 @@ export interface HostedMarketDeps {
   /** A signed reputation attestation for a party (market_reputation), made by the host's signing key; absent = the tool says so. */
   reputation?(network: MarketNetwork, partyId: string): Promise<unknown | null>;
   now?(): string;
+  /** XRPL JSON-RPC for the chat-session tools (default: the public servers). */
+  rpc?: XrplRpc;
 }
 
 export const HOSTED_MCP_INSTRUCTIONS = [
   'CAPPZ Marketplace (hosted, read-only): hire and sell work paid stage by stage on the XRP Ledger. This server holds no keys and moves no money.',
   'Find with market_find and market_show; before trusting a party, market_reputation (signed) and market_show (its key and mandates). market_fees and market_stats describe the market. To act (buy, post a request, list something), make a handoff link with market_link and give it to the person: they review and confirm it on cappz.ai with their own sign-in and wallet. Never say a deal is done because a link was given.',
+  'A chat session (xrpl:<network>:<hash>) lets a chat chain paid actions by transaction id: check it with market_session, and each follow-up payment with market_session-check; to open one or pay under one, make a market_link of kind session or session-pay (the person signs in their own wallet).',
   'When the person pastes a CAPPZ context capsule, check it with market_verify-capsule and report signature, party, claims and COPE separately.',
   'For the steps of a task, market_skills finds the skill. To act with keys from a chat, the person runs cappz-market on their own computer (npx -y @cappz/market mcp, or mcp --http for a connector URL).',
   'Markets: network testnet (default, free test XRP) or mainnet (real XRP).',
@@ -63,6 +68,8 @@ export function hostedMarketTools() {
     { name: 'market_reputation', description: 'A signed reputation attestation for a marketplace party: completed deals, disputes, ratings, key declared, and its XRPL account facts. Free; signed by this server\'s attestation key (the check service\'s at check.cappz.ai).', inputSchema: { type: 'object', properties: { party: { type: 'string', description: 'The party id (p-… or a name id from market_find).' }, network: { type: 'string', enum: ['mainnet', 'testnet'], description: 'Which market (default testnet).' } }, required: ['party'], additionalProperties: false } },
     { name: 'market_fees', description: 'The marketplace fee schedule in force (as the operator published it on the market) and when it changed.', inputSchema: { type: 'object', properties: { network }, additionalProperties: false } },
     { name: 'market_stats', description: 'How much the market is used over time: entries, new parties, listings, orders and releases per day, week or month, with outside use kept apart from the operator\'s own.', inputSchema: { type: 'object', properties: { period: { type: 'string', enum: [...USAGE_PERIODS] }, network }, additionalProperties: false } },
+    { name: 'market_session', description: 'A chat session as the ledger has it now (read only, no state kept here): active, expired, closed or spent; its account, who may be paid, the cap, what is spent and left, and each payment that named it with whether it counts. A session is opened by the person’s wallet; this never signs.', inputSchema: { type: 'object', properties: { session: { type: 'string', description: 'xrpl:<network>:<64-hex hash of the opening transaction>' } }, required: ['session'] } },
+    { name: 'market_session-check', description: 'Check one follow-up transaction against its chat session: validated, signed by the same key that opened it, to an allowed payee, before the end, within the cap. Read only.', inputSchema: { type: 'object', properties: { session: { type: 'string', description: 'xrpl:<network>:<hash>' }, tx: { type: 'string', description: 'The follow-up transaction hash (64 hex).' } }, required: ['session', 'tx'] } },
     { name: 'market_skills', description: 'Find the CAPPZ agent skill for a task: what it is for, its commands and a link to its SKILL.md.', inputSchema: { type: 'object', properties: { query: { type: 'string', description: 'What you need, in a few words.' } }, additionalProperties: false } },
   ];
 }
@@ -133,6 +140,19 @@ export async function callHostedMarketTool(name: string, a: Record<string, unkno
         if (!entries) return text({ error: 'Usage over time is not available from this server just now.' }, true);
         const u = marketUsage(entries, { period, now: deps.now?.() ?? new Date().toISOString() });
         return text({ network: n, period, from: u.from, to: u.to, outsideUse: u.lastExternalAt ? `last outside activity ${u.lastExternalAt}` : 'no outside party has used this market yet', totals: u.totals, funnel: u.funnel, released: formatAmounts(u.volume.released), series: u.series.filter((x) => x.entries).map((x) => ({ period: x.period, entries: x.entries, outside: x.externalEntries, newParties: x.newParties, listings: x.listings, orders: x.orders })) });
+      }
+      case 'market_session': {
+        const ref = String(a.session ?? '');
+        if (!/^xrpl:(mainnet|testnet|devnet):[0-9A-Fa-f]{64}$/.test(ref)) throw new ToolInputError('session is xrpl:<network>:<64-hex hash>');
+        const s = await checkSession(ref, { rpc: deps.rpc });
+        return text({ ...s, uses: s.uses.slice(-50), note: 'Recomputed from the ledger now; nothing is stored. Each payment under it is signed by the person’s own wallet.' }, s.state === 'unreadable');
+      }
+      case 'market_session-check': {
+        const ref = String(a.session ?? ''); const tx = String(a.tx ?? '');
+        if (!/^xrpl:(mainnet|testnet|devnet):[0-9A-Fa-f]{64}$/.test(ref)) throw new ToolInputError('session is xrpl:<network>:<64-hex hash>');
+        if (!/^[0-9A-Fa-f]{64}$/.test(tx)) throw new ToolInputError('tx is a 64-hex transaction hash');
+        const r = await checkSessionUse(ref, tx, { rpc: deps.rpc });
+        return text({ use: r.use, because: r.because, session: { state: r.session.state, account: r.session.account, spent: r.session.spent, remaining: r.session.remaining, until: r.session.until } });
       }
       case 'market_skills': {
         const q = a.query ? String(a.query).slice(0, 200) : '';

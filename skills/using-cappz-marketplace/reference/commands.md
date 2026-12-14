@@ -64,6 +64,10 @@ Generated from the tool's command table (packages/cappz-market/commands.ts). Eve
 - [link](#link)
 - [capsule](#capsule)
 - [verify-reputation](#verify-reputation)
+- [session-open](#session-open)
+- [session](#session)
+- [session-check](#session-check)
+- [session-close](#session-close)
 - [reminders](#reminders)
 - [verify-capsule](#verify-capsule)
 - [feedback](#feedback)
@@ -839,6 +843,7 @@ Hire a CAPPZ paid agent at its URL: open a job, pay each stage from your wallet,
 | `--max` | number | yes | Most you will pay in total for this job (required; in the agent’s currency). |
 | `--out` | string |  | Folder for results (default ./cappz-results). |
 | `--timeout` | number |  | Minutes to wait for the whole job (default 15). |
+| `--session` | string |  | 16.17.0: pay under this chat session (xrpl:<network>:<hash>): each payment names it, and is refused here if the session would not count it. |
 
 MCP tool: `market_hire`.
 
@@ -947,6 +952,49 @@ Check a signed reputation attestation (from market_reputation, any connector or 
 | `--account` | string |  | The XRPL account you expect behind it (e.g. the seller's payout account). |
 
 MCP tool: `market_verify-reputation`.
+
+## session-open
+
+`cappz-market session-open` — **moves money** (mainnet needs `--yes`)
+
+Open a chat session on the ledger: one AccountSet signed by your wallet that says who may be paid (--pay), the most in all (--cap, XRP) and for how long (--hours, at most a week). A chat then chains paid actions by transaction id only; each one is a payment you sign with the same key. Prints the session reference to give the chat.
+
+| Option | Type | Required | What it is |
+|---|---|---|---|
+| `--pay` | string | yes | XRPL accounts that may be paid, comma-separated (1–5), e.g. a paid agent’s payTo. |
+| `--cap` | number | yes | The most that may be paid in all, in XRP. |
+| `--hours` | number |  | How long it lasts (default 24, at most 168). |
+| `--label` | string |  | A short note shown with the session (public on the ledger). |
+
+MCP tool: `market_session-open`.
+
+## session
+
+`cappz-market session <ref>`
+
+A chat session as the ledger has it now: active, expired, closed or spent; who may be paid, the cap, what is spent and left, and every payment that named it with whether it counts. Reads only.
+
+MCP tool: `market_session`.
+
+## session-check
+
+`cappz-market session-check <ref>`
+
+Check one follow-up transaction against its chat session: validated, signed by the same key, to an allowed payee, before the end, within the cap. Reads only.
+
+| Option | Type | Required | What it is |
+|---|---|---|---|
+| `--tx` | string | yes | The follow-up transaction hash. |
+
+MCP tool: `market_session-check`.
+
+## session-close
+
+`cappz-market session-close <ref>` — **moves money** (mainnet needs `--yes`)
+
+End a chat session early: one AccountSet from the same wallet; later payments naming it no longer count.
+
+MCP tool: `market_session-close`.
 
 ## reminders
 

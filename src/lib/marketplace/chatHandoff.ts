@@ -32,10 +32,14 @@ export type HandoffIntent =
   | { kind: 'show'; id: string }
   | { kind: 'buy'; listingId: string; quantity?: number }
   | { kind: 'ask'; title: string; category?: string; quantity?: number; unit?: string; maxPrice?: number; neededBy?: string; description?: string }
-  | { kind: 'sell'; title: string; category?: string; price?: number; unit?: string; quantity?: number; description?: string };
+  | { kind: 'sell'; title: string; category?: string; price?: number; unit?: string; quantity?: number; description?: string }
+  /** 16.17.0: open a chat session (chatSession.ts): who may be paid, the most in all (XRP), for how many hours. */
+  | { kind: 'session'; pay: string[]; cap: number; hours?: number; label?: string }
+  /** 16.17.0: one payment under a session, e.g. a paid agent's stage: the page re-checks the session before the person signs. */
+  | { kind: 'session-pay'; session: string; to: string; amount: number; tag?: number; note?: string };
 
 export type HandoffKind = HandoffIntent['kind'];
-export const HANDOFF_KINDS: readonly HandoffKind[] = ['find', 'show', 'buy', 'ask', 'sell'];
+export const HANDOFF_KINDS: readonly HandoffKind[] = ['find', 'show', 'buy', 'ask', 'sell', 'session', 'session-pay'];
 
 /** What travels in the link: the intent, the market it is meant for, and who wrote it (display only). */
 export interface Handoff { v: typeof HANDOFF_VERSION; network: MarketNetwork; intent: HandoffIntent; from?: string }
@@ -49,6 +53,8 @@ const ID = /^[A-Za-z0-9._:-]{1,96}$/;
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const CATEGORY = /^[a-z0-9][a-z0-9/_-]{0,63}$/;
 const REGION = /^[A-Z]{2}$/;
+const ACCOUNT = /^r[1-9A-HJ-NP-Za-km-z]{24,34}$/;
+const SESSION_REF = /^xrpl:(mainnet|testnet|devnet):[0-9A-F]{64}$/;
 
 class Bad extends Error {}
 const text = (v: unknown, field: string, required = false): string | undefined => {
@@ -82,6 +88,21 @@ export function normalizeIntent(raw: unknown): HandoffIntent {
     case 'buy': return strip({ kind: 'buy' as const, listingId: pattern(r.listingId, 'listingId', ID, true)!, quantity: positive(r.quantity, 'quantity') });
     case 'ask': return strip({ kind: 'ask' as const, title: text(r.title, 'title', true)!, category: pattern(r.category, 'category', CATEGORY), quantity: positive(r.quantity, 'quantity'), unit: text(r.unit, 'unit'), maxPrice: positive(r.maxPrice, 'maxPrice'), neededBy: pattern(r.neededBy, 'neededBy', DATE), description: text(r.description, 'description') });
     case 'sell': return strip({ kind: 'sell' as const, title: text(r.title, 'title', true)!, category: pattern(r.category, 'category', CATEGORY), price: positive(r.price, 'price'), unit: text(r.unit, 'unit'), quantity: positive(r.quantity, 'quantity'), description: text(r.description, 'description') });
+    case 'session': {
+      const pay = Array.isArray(r.pay) ? r.pay : typeof r.pay === 'string' ? r.pay.split(',') : [];
+      if (!pay.length || pay.length > 5) throw new Bad('pay names 1–5 XRPL accounts');
+      const accounts = pay.map((a, i) => pattern(typeof a === 'string' ? a.trim() : a, `pay[${i}]`, ACCOUNT, true)!);
+      const cap = positive(r.cap, 'cap'); if (!cap) throw new Bad('cap is required');
+      const hours = positive(r.hours, 'hours'); if (hours !== undefined && hours > 168) throw new Bad('hours is at most 168 (a week)');
+      return strip({ kind: 'session' as const, pay: [...new Set(accounts)], cap, hours, label: text(r.label, 'label') });
+    }
+    case 'session-pay': {
+      const session = pattern(typeof r.session === 'string' ? r.session.replace(/:([0-9a-f]{64})$/i, (_, h: string) => `:${h.toUpperCase()}`) : r.session, 'session', SESSION_REF, true)!;
+      const amount = positive(r.amount, 'amount'); if (!amount) throw new Bad('amount is required');
+      const tag = r.tag === undefined || r.tag === null || r.tag === '' ? undefined : Number(r.tag);
+      if (tag !== undefined && !(Number.isInteger(tag) && tag >= 0 && tag <= 4294967295)) throw new Bad('tag is a destination tag (0–4294967295)');
+      return strip({ kind: 'session-pay' as const, session, to: pattern(r.to, 'to', ACCOUNT, true)!, amount, tag, note: text(r.note, 'note') });
+    }
     default: throw new Bad(`kind must be one of ${HANDOFF_KINDS.join(', ')}`);
   }
 }
@@ -125,5 +146,7 @@ export function describeHandoff(h: Handoff): string {
     case 'buy': return `Buy listing ${i.listingId}${i.quantity ? ` (quantity ${i.quantity})` : ''} ${on}: you review the price and stages, then fund the first stage from your own wallet.`;
     case 'ask': return `Post a request “${i.title}”${i.quantity ? ` for ${i.quantity}${i.unit ? ` ${i.unit}` : ''}` : ''}${i.maxPrice ? ` up to ${i.maxPrice} per unit` : ''}${i.neededBy ? ` by ${i.neededBy}` : ''} ${on}.`;
     case 'sell': return `List “${i.title}”${i.price ? ` at ${i.price}${i.unit ? `/${i.unit}` : ''}` : ''} ${on}.`;
+    case 'session': return `Open a chat session ${on}: a chat may prepare payments of up to ${i.cap} XRP in all to ${i.pay.join(', ')} for ${i.hours ?? 24} hours. Each payment still needs your own signature; you can end it at any time.`;
+    case 'session-pay': return `Pay ${i.amount} XRP to ${i.to}${i.tag !== undefined ? ` (tag ${i.tag})` : ''} under chat session ${i.session.slice(-64, -48)}…${i.note ? `: ${i.note}` : ''}. The page checks the session first; you sign it in your own wallet.`;
   }
 }

@@ -374,7 +374,9 @@
         "capsule",
         "check",
         "feedback",
+        "hire",
         "link",
+        "session-open",
         "verify-capsule"
       ],
       "tools": [],

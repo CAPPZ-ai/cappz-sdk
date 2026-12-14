@@ -51,6 +51,16 @@ Every result carries a handoff link. To act, give the person a link and say what
 
 The page opens with the form filled in and the words "prepared by an AI chat, nothing done yet". The person reviews it, signs in and confirms with their own wallet. A handoff link carries no keys, no amounts to sign and no transaction, so it can't move money by itself. Never tell the person a deal is done because they were given a link: it is done only when they confirm it and the market shows it.
 
+## Chat sessions: several paid actions, transaction ids only
+
+When the person wants a chat to chain paid actions (for example several jobs from one paid agent), use a chat session instead of asking for keys:
+
+1. **Open.** The person's wallet signs one transaction that names who may be paid, the most in all (XRP) and for how long (at most a week). Give them a `session` handoff link (`market_link` with `{"kind":"session","pay":["r…"],"cap":0.5,"hours":24}`), or they run `cappz-market session-open --pay r… --cap 0.5 --hours 24`. They give you back the reference `xrpl:<network>:<hash>`.
+2. **Each paid action** is a payment the person signs with the same wallet: a `session-pay` link (`{"kind":"session-pay","session":"xrpl:…","to":"r…","amount":0.05,"tag":123}`) or `cappz-market hire <agent> --session xrpl:… --max …`. You receive only the transaction hash.
+3. **Check** with `market_session` (state, spent, left) and `market_session-check` (does this transaction count). Report the state and the reason; `accepted` is the only state that counts.
+
+Hold only the reference and transaction hashes. Never ask for a seed or key: a session is useful precisely because every payment still needs the person's own signature, and they can end it at any time (`session-close`).
+
 ## Context capsules: bring the person's own context
 
 A capsule is what the person chooses to share: the COPE nodes they work from, a note, and identity claims they decide to disclose. It is signed by their identity key and expires (one hour by default).

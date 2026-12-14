@@ -1824,6 +1824,7 @@ export const COMMANDS: Command[] = [
       { name: 'max', type: 'number', description: 'Most you will pay in total for this job (required; in the agent’s currency).', required: true },
       { name: 'out', type: 'string', description: 'Folder for results (default ./cappz-results).' },
       { name: 'timeout', type: 'number', description: 'Minutes to wait for the whole job (default 15).' },
+      { name: 'session', type: 'string', description: '16.17.0: pay under this chat session (xrpl:<network>:<hash>): each payment names it, and is refused here if the session would not count it.' },
     ],
     async run(a, o) {
       const base = str(a, 'url').replace(/\/$/, ''); const max = num(a, 'max'); const out = resolve(str(a, 'out', 'cappz-results'));
@@ -1874,7 +1875,19 @@ export const COMMANDS: Command[] = [
           if (ptx.TransactionType !== 'Payment' || ['SendMax', 'Paths', 'DeliverMin'].some((k) => ptx[k] !== undefined) || (Number(ptx.Flags ?? 0) & 0x00020000)) throw new ToolError(`${card.name} prepared a payment with paths, SendMax or partial-payment flags. Not paying.`);
           const amt = ptx.Amount as string | { currency: string; issuer: string; value: string };
           if (knownToken ? (typeof amt !== 'object' || amt.issuer !== knownToken.issuer || amt.currency.toUpperCase() !== knownToken.hex.toUpperCase() || Number(amt.value) !== amount) : (typeof amt !== 'string' || Number(amt) !== Math.round(amount * 1e6))) throw new ToolError(`${card.name} prepared a payment that is not ${amount} ${assetLabel(cardAsset)}${knownToken ? ` from issuer ${knownToken.issuer}` : ''}. Not paying.`);
-          const lt = await signAndSubmit(seedSigner(w.seed!), { ...ptx, Account: w.classicAddress }, v.pay.network);
+          let toSign: Record<string, unknown> = { ...ptx, Account: w.classicAddress };
+          if (a.session) {
+            // 16.17.0: a use of the session — checked first, so a payment the session would not count is never made.
+            const { canPay, checkSession, sessionPayment } = await import('../../src/lib/marketplace/chatSession');
+            const ses = await checkSession(str(a, 'session'));
+            if (ses.account !== w.classicAddress) throw new ToolError(`The session belongs to ${ses.account ?? 'no account'}; this wallet is ${w.classicAddress}.`);
+            if (!String(a.session).startsWith(`xrpl:${v.pay.network}:`)) throw new ToolError(`The session is not on ${v.pay.network}, where ${card.name} is paid.`);
+            if (typeof ptx.Amount !== 'string') throw new ToolError('Sessions pay XRP only; this stage asks for a token.');
+            const ok = canPay(ses, String(ptx.Destination), String(ptx.Amount));
+            if (!ok.ok) throw new ToolError(`The session would not count this payment: ${ok.because}.`);
+            toSign = sessionPayment(toSign, str(a, 'session').split(':')[2]);
+          }
+          const lt = await signAndSubmit(seedSigner(w.seed!), toSign, v.pay.network);
           await http(`/jobs/${jobId}/payments`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ txHash: lt.hash }) });
           spent += amount; paid.push(lt.hash); paidStage.set(v.pay.stage, { hash: lt.hash, at: Date.now() });
           continue;
@@ -2046,6 +2059,67 @@ export const COMMANDS: Command[] = [
       const { checkAttestationSigner } = await import('../../src/lib/marketplace/attestationSigner');
       const r = await checkAttestationSigner(signed as never, { ...(a.account ? { expectAccount: str(a, 'account') } : {}) });
       return { ...r, ...(r.signer.state !== 'declared' ? { next: 'Without a ledger declaration the facts are only as good as the server you asked. The check service (https://check.cappz.ai) signs with the CAPPZ key in the discovery document.' } : {}) };
+    },
+  },
+  {
+    name: 'session-open',
+    summary: 'Open a chat session on the ledger: one AccountSet signed by your wallet that says who may be paid (--pay), the most in all (--cap, XRP) and for how long (--hours, at most a week). A chat then chains paid actions by transaction id only; each one is a payment you sign with the same key. Prints the session reference to give the chat.',
+    money: true,
+    params: [
+      { name: 'pay', type: 'string', description: 'XRPL accounts that may be paid, comma-separated (1–5), e.g. a paid agent’s payTo.', required: true },
+      { name: 'cap', type: 'number', description: 'The most that may be paid in all, in XRP.', required: true },
+      { name: 'hours', type: 'number', description: 'How long it lasts (default 24, at most 168).' },
+      { name: 'label', type: 'string', description: 'A short note shown with the session (public on the ledger).' },
+    ],
+    async run(a, o) {
+      const net = marketNetwork(o) as XrplNetwork;
+      const { sessionOpenMemo, sessionTransaction } = await import('../../src/lib/marketplace/chatSession');
+      let memo; try { memo = sessionOpenMemo({ pay: list(a.pay), capXrp: num(a, 'cap'), hours: num(a, 'hours', 24), ...(a.label ? { label: String(a.label) } : {}) }); } catch (e) { throw new ToolError((e as Error).message); }
+      if (net === 'mainnet' && !o.yes) throw new ToolError(`This opens a mainnet session letting a chat prepare payments of up to ${num(a, 'cap')} XRP in all to ${memo.pay.join(', ')} until ${memo.until} (each one still needs your signature).`, 'Confirm, then repeat with --yes.');
+      const w = await requireWallet();
+      const lt = await signAndSubmit(seedSigner(w.seed!), sessionTransaction(w.classicAddress, memo), net);
+      if (!lt.validated || lt.result !== 'tesSUCCESS') throw new ToolError(`The session transaction did not succeed (${lt.result || 'not validated'}): ${lt.hash}`);
+      const ref = `xrpl:${net}:${lt.hash.toUpperCase()}`;
+      return { session: ref, account: w.classicAddress, pay: memo.pay, cap: `${num(a, 'cap')} XRP`, until: memo.until, next: `Give the chat this reference: ${ref}. Check it any time: cappz-market session ${ref}. End it early: cappz-market session-close ${ref}.` };
+    },
+  },
+  {
+    name: 'session',
+    summary: 'A chat session as the ledger has it now: active, expired, closed or spent; who may be paid, the cap, what is spent and left, and every payment that named it with whether it counts. Reads only.',
+    params: [{ name: 'ref', type: 'string', description: 'The session reference, xrpl:<network>:<hash>.', required: true, positional: true }],
+    async run(a) {
+      const { checkSession } = await import('../../src/lib/marketplace/chatSession');
+      return { ...(await checkSession(str(a, 'ref'))) };
+    },
+  },
+  {
+    name: 'session-check',
+    summary: 'Check one follow-up transaction against its chat session: validated, signed by the same key, to an allowed payee, before the end, within the cap. Reads only.',
+    params: [
+      { name: 'ref', type: 'string', description: 'The session reference, xrpl:<network>:<hash>.', required: true, positional: true },
+      { name: 'tx', type: 'string', description: 'The follow-up transaction hash.', required: true },
+    ],
+    async run(a) {
+      const { checkSessionUse } = await import('../../src/lib/marketplace/chatSession');
+      const r = await checkSessionUse(str(a, 'ref'), str(a, 'tx'));
+      return { use: r.use, because: r.because, session: { state: r.session.state, spent: r.session.spent, remaining: r.session.remaining, until: r.session.until } };
+    },
+  },
+  {
+    name: 'session-close',
+    summary: 'End a chat session early: one AccountSet from the same wallet; later payments naming it no longer count.',
+    money: true,
+    params: [{ name: 'ref', type: 'string', description: 'The session reference, xrpl:<network>:<hash>.', required: true, positional: true }],
+    async run(a) {
+      const { checkSession, sessionCloseMemo, sessionTransaction } = await import('../../src/lib/marketplace/chatSession');
+      const s = await checkSession(str(a, 'ref'));
+      if (s.state === 'invalid' || s.state === 'unreadable') throw new ToolError(`That session is ${s.state}: ${s.because}`);
+      if (s.state === 'closed') return { session: s.ref, state: 'closed', closedIn: s.closedIn };
+      const w = await requireWallet();
+      if (w.classicAddress !== s.account) throw new ToolError(`The session belongs to ${s.account}; this wallet is ${w.classicAddress}.`);
+      const net = s.ref.split(':')[1] as XrplNetwork;
+      const lt = await signAndSubmit(seedSigner(w.seed!), sessionTransaction(w.classicAddress, sessionCloseMemo(s.ref.split(':')[2])), net);
+      return { session: s.ref, state: lt.validated && lt.result === 'tesSUCCESS' ? 'closed' : 'not-closed', tx: lt.hash, spent: s.spent };
     },
   },
   {

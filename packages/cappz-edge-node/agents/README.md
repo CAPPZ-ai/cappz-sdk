@@ -254,7 +254,7 @@ handle /testnet/market* {
 }
 ```
 
-Put these before the `handle_path /testnet/*` block so `/testnet/market` reaches the connector. Check it with `curl -s -X POST https://<your-host>/mcp -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'` (8 tools) and `https://<your-host>/testnet/market?q=agent&format=text`.
+Put these before the `handle_path /testnet/*` block so `/testnet/market` reaches the connector. Check it with `curl -s -X POST https://<your-host>/mcp -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'` (10 tools) and `https://<your-host>/testnet/market?q=agent&format=text`.
 
 To act with keys from a chat app, run `cappz-market mcp --http` instead (token-guarded, on another port and path): see the [cappz-market README](../../cappz-market/README.md).
 
