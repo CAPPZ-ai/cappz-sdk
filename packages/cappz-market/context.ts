@@ -370,6 +370,10 @@ const RENEW_BEFORE_MS = 14 * 86_400_000;
 
 export async function agentKey(): Promise<AgentKeyFile | null> { return readJson<AgentKeyFile>('agent-key.json'); }
 
+/** 16.16.0: the health URLs `cappz-market reminders` checks (your node agents, your connector), kept in CAPPZ_HOME. */
+export async function reminderUrls(): Promise<string[]> { return (await readJson<{ urls?: string[] }>('reminders.json'))?.urls ?? []; }
+export async function saveReminderUrls(urls: string[]): Promise<void> { await writeJson('reminders.json', { urls: [...new Set(urls)].sort() }); }
+
 /**
  * The agent key, created on first use and its declaration renewed (superseding the old one) before it expires. From
  * 16.3.0 it also holds the post-quantum anchor and ML-DSA request key: an existing key file gains them on the next

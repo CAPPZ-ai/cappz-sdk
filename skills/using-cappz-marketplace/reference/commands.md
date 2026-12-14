@@ -64,6 +64,7 @@ Generated from the tool's command table (packages/cappz-market/commands.ts). Eve
 - [link](#link)
 - [capsule](#capsule)
 - [verify-reputation](#verify-reputation)
+- [reminders](#reminders)
 - [verify-capsule](#verify-capsule)
 - [feedback](#feedback)
 - [feedback-threads](#feedback-threads)
@@ -946,6 +947,19 @@ Check a signed reputation attestation (from market_reputation, any connector or 
 | `--account` | string |  | The XRPL account you expect behind it (e.g. the seller's payout account). |
 
 MCP tool: `market_verify-reputation`.
+
+## reminders
+
+`cappz-market reminders [urls]`
+
+What needs renewing soon: the key declarations of your node agents and your connector (read from their /health), and your own mandates. Renew within 21 days of expiry. Free; reads only.
+
+| Option | Type | Required | What it is |
+|---|---|---|---|
+| `--add` | string |  | Save these URLs (comma-separated) for next time. |
+| `--remove` | string |  | Forget these saved URLs (comma-separated). |
+
+MCP tool: `market_reminders`.
 
 ## verify-capsule
 

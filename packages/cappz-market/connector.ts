@@ -26,6 +26,8 @@ import { readAccountFacts } from '../../src/lib/marketplace/counterpartyCheck';
 import type { SkillIndex } from './skillsSearch';
 import { publicEntries } from './context';
 import { VERSION } from './version';
+import { checkAnchor, parseAnchorRef, xrplRpc, type Rpc } from '../cappz-edge-node/agents/ledgerKeyz';
+import { oncePerDay, renewalOf, type Renewal } from '../../src/lib/identity/renewal';
 import SKILLS_INDEX from '../../skills/index.json';
 
 type Net = 'mainnet' | 'testnet';
@@ -46,7 +48,13 @@ export interface ConnectorOptions {
   entries?: (network: Net) => Promise<PublicEntry[]>;
   /** Test seam: XRPL account facts for a reputation attestation. */
   accountFacts?: typeof readAccountFacts;
+  /** Test seam: the XRPL reader used to check the key declaration's state (16.16.0). */
+  rpc?: Rpc;
 }
+
+/** 16.16.0: the attestation key's declaration as the ledger has it now, and when to renew it. */
+export interface DeclarationStatus { state: string; account: string | null; because: string; renewal: Renewal; checkedAt: string }
+const DECLARATION_RECHECK_MS = 6 * 3600_000;
 
 /** The connector's request handler: a fetch-style function, so tests and other hosts can call it directly. */
 export function connectorHandler(o: ConnectorOptions = {}) {
@@ -56,6 +64,21 @@ export function connectorHandler(o: ConnectorOptions = {}) {
   const facts = o.accountFacts ?? readAccountFacts;
   const signingKey = o.signingSeed ? Buffer.from(ed25519.getPublicKey(Buffer.from(o.signingSeed, 'hex'))).toString('hex') : null;
   const cache = new Map<Net, { at: number; state: MarketState; entries: PublicEntry[] }>();
+  let declared: { at: number; status: DeclarationStatus } | null = null;
+  /** The declaration's state from the ledger, at most every 6 hours; null when nothing is declared. */
+  const declarationStatus = async (): Promise<DeclarationStatus | null> => {
+    if (!o.keyDeclaration || !signingKey) return null;
+    if (declared && Date.now() - declared.at < DECLARATION_RECHECK_MS) return declared.status;
+    const anchor = parseAnchorRef(o.keyDeclaration);
+    try {
+      const r = await checkAnchor(anchor!, signingKey, 'attestation', o.rpc ?? xrplRpc);
+      const status: DeclarationStatus = { state: r.state, account: 'account' in r ? r.account : null, because: r.because, renewal: r.state === 'declared' ? renewalOf(r.until) : r.state === 'expired' ? { state: 'expired', expiresAt: null, renewBy: null, daysLeft: null } : renewalOf(null), checkedAt: new Date().toISOString() };
+      declared = { at: Date.now(), status };
+      return status;
+    } catch (e) {
+      return declared?.status ?? { state: 'unreadable', account: null, because: `the ledger could not be read (${(e as Error).message})`, renewal: renewalOf(null), checkedAt: new Date().toISOString() };
+    }
+  };
   const log = async (n: string) => {
     if (!(NETS as readonly string[]).includes(n)) return null;
     const net = n as Net;
@@ -93,7 +116,7 @@ export function connectorHandler(o: ConnectorOptions = {}) {
     const url = new URL(req.url);
     if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS });
     if (url.pathname === '/mcp') return hostedMarketMcpResponse(req, deps, CORS);
-    if (req.method === 'GET' && url.pathname === '/health') return json(200, { ok: true, service: 'cappz-market connector', version: VERSION, keyless: true, reputation: signingKey ? { alg: 'Ed25519', publicKey: signingKey, declaration: o.keyDeclaration ?? null, check: 'npx -y @cappz/market verify-reputation @attestation.json' } : 'not signed' });
+    if (req.method === 'GET' && url.pathname === '/health') return json(200, { ok: true, service: 'cappz-market connector', version: VERSION, keyless: true, reputation: signingKey ? { alg: 'Ed25519', publicKey: signingKey, declaration: o.keyDeclaration ?? null, declarationStatus: await declarationStatus(), renew: 'declare-node-key.ts --ledger --key <publicKey> --purposes attestation --account <payout account>, then set CAPPZ_CONNECTOR_KEY_DECLARATION', check: 'npx -y @cappz/market verify-reputation @attestation.json' } : 'not signed' });
     const mr = url.pathname.match(/^\/(mainnet|testnet)\/market(?:\/([A-Za-z0-9._-]{1,80}))?\/?$/);
     if (req.method === 'GET' && mr) {
       const network = mr[1] as Net;
@@ -132,6 +155,18 @@ export async function serveConnector(o: ConnectorOptions = {}): Promise<Server> 
   const seed = o.signingSeed ?? (process.env.CAPPZ_CONNECTOR_SIGNING_SEED || undefined);
   const decl = o.keyDeclaration ?? (process.env.CAPPZ_CONNECTOR_KEY_DECLARATION || undefined);
   const handle = connectorHandler({ ...o, ...(seed ? { signingSeed: seed } : {}), ...(decl ? { keyDeclaration: decl } : {}) });
+  // 16.16.0: once a day, say in the log when the attestation key's declaration needs renewing.
+  const remind = oncePerDay();
+  const checkRenewal = async () => {
+    try {
+      const h = await (await handle(new Request('http://connector/health'))).json() as { reputation?: { declarationStatus?: DeclarationStatus | null } };
+      const s = h.reputation?.declarationStatus;
+      if (s && (s.state !== 'declared' || s.renewal.state !== 'ok') && remind('attestation-key')) {
+        process.stderr.write(`cappz-market connector: the attestation key's declaration is ${s.state}${s.renewal.expiresAt ? `, expires ${s.renewal.expiresAt}` : ''}${s.renewal.renewBy ? ` (renew by ${s.renewal.renewBy})` : ''}: declare it again (declare-node-key.ts --ledger --key <publicKey> --purposes attestation) and update CAPPZ_CONNECTOR_KEY_DECLARATION.\n`);
+      }
+    } catch { /* the next check tries again */ }
+  };
+  if (decl && seed) { void checkRenewal(); setInterval(checkRenewal, DECLARATION_RECHECK_MS).unref(); }
   const origin = `http://${host}:${port}`;
   const server = createServer((req, res) => {
     void (async () => {

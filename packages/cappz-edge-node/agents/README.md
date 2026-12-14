@@ -119,7 +119,7 @@ The payout account signs one XRPL transaction in Xaman. The transaction is an `A
    These can only *ask* you to sign. They cannot sign or move funds.
 3. Copy `declare-node-key.ps1` into `<node folder>\agents\`, next to `run-agents.ps1`.
 
-**Declare (now, and again before 90 days run out).** Right-click `declare-node-key.ps1` > Run with PowerShell, or:
+**Declare (now, and again before 90 days run out).** 16.16.0: every agent's `/health` shows the declaration and its `renewal` (`ok`, `renew-soon` within 21 days of expiry, `expired`, with a renew-by date), the node logs a reminder once a day inside that window, and `cappz-market reminders` collects it with your connector's key and your mandates (see below). Right-click `declare-node-key.ps1` > Run with PowerShell, or:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File "<node folder>\agents\declare-node-key.ps1"
@@ -220,6 +220,16 @@ handle_path /testnet/* {
 `handle_path` strips `/testnet`, so the testnet instance sees `/agents/…` like the mainnet one. The `/.well-known/agent-card.json` line (16.7.0) serves the mainnet instance's signed A2A card at the site root; the testnet card is at `/testnet/.well-known/agent-card.json` through the existing `handle_path`.
 
 Settings (env file): `CAPPZ_AGENT_PAYTO` (public payout address, required; it must be activated on that network), `CAPPZ_AGENT_NETWORK`, `CAPPZ_AGENT_PORT`, `CAPPZ_AGENT_PUBLIC_BASE`, `CAPPZ_AGENT_PEER_BASE`, `CAPPZ_AGENT_DATA` (required, one folder per network), `CAPPZ_TIMESTAMP_PRICE_XRP`, `CAPPZ_WEBHOOK_PRICE_XRP`, `CAPPZ_WEBHOOK_DAYS`, `CAPPZ_XSD_DIR`, `CAPPZ_XML_VALIDATE_PRICE_XRP`. Docs templates are re-read on every request, so wording changes need no restart. Settings changes need the launcher restarted.
+
+## Renewal reminders (16.16.0)
+
+KeyZ declarations last at most 90 days, and a mandate lapses on its date. Save your node's health URLs once, on your own computer:
+
+```
+npx -y @cappz/market reminders --add https://<your node>/agents/timestamp,https://<your node>
+```
+
+Then `npx -y @cappz/market reminders` lists, soonest first, the node key, the connector's attestation key and (when you are signed in) your mandates, each `ok`, `renew-soon` (inside 21 days), `expired` or `undeclared`, with the date to renew by and how. `due` counts what needs doing, so a scheduled task can run it weekly and tell you when it is above 0. It reads only and holds no key.
 
 ## The marketplace connector for anyone (16.14.0)
 

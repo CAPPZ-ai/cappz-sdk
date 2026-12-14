@@ -2049,6 +2049,66 @@ export const COMMANDS: Command[] = [
     },
   },
   {
+    name: 'reminders',
+    summary: 'What needs renewing soon: the key declarations of your node agents and your connector (read from their /health), and your own mandates. Renew within 21 days of expiry. Free; reads only.',
+    params: [
+      { name: 'urls', type: 'string', description: 'Health URLs to check, comma-separated (a node agent like https://node.example/agents/timestamp, or a connector like https://node.example). Without it, the saved list.', positional: true },
+      { name: 'add', type: 'string', description: 'Save these URLs (comma-separated) for next time.' },
+      { name: 'remove', type: 'string', description: 'Forget these saved URLs (comma-separated).' },
+    ],
+    async run(a, o) {
+      const { reminderUrls, saveReminderUrls } = await import('./context');
+      const { renewalOf, RENEW_WINDOW_DAYS } = await import('../../src/lib/identity/renewal');
+      const split = (v: unknown) => String(v ?? '').split(/[\s,]+/).map((x) => x.trim().replace(/\/+$/, '')).filter(Boolean);
+      for (const u of [...split(a.add), ...split(a.urls)]) if (!/^https?:\/\//.test(u)) throw new ToolError(`Not a URL: ${u}`);
+      let saved = await reminderUrls();
+      if (a.add || a.remove) { const drop = new Set(split(a.remove)); saved = [...saved, ...split(a.add)].filter((u) => !drop.has(u)); await saveReminderUrls(saved); }
+      const urls = a.urls ? split(a.urls) : saved;
+      type Item = { what: string; state: string; expiresAt: string | null; renewBy: string | null; daysLeft: number | null; how: string; source: string };
+      const items: Item[] = []; const unreachable: Array<{ url: string; error: string }> = [];
+      for (const u of urls) {
+        const healthUrl = /\/health$/.test(u) ? u : `${u}/health`;
+        try {
+          const r = await fetch(healthUrl, { signal: AbortSignal.timeout(15_000) });
+          if (!r.ok) throw new Error(`HTTP ${r.status}`);
+          const h = await r.json() as Record<string, any>;
+          if (h.nodeKey) {
+            const d = h.nodeKey.declaration;
+            const rn = d?.renewal ?? renewalOf(null);
+            items.push({ what: `node key ${String(h.nodeKey.publicKeyHex).slice(0, 12)}… (${h.network ?? 'node'})`, state: d ? rn.state : 'undeclared', expiresAt: rn.expiresAt, renewBy: rn.renewBy, daysLeft: rn.daysLeft, how: h.nodeKey.renew ?? 'declare-node-key.ps1', source: healthUrl });
+          } else if (h.reputation && typeof h.reputation === 'object') {
+            const s = h.reputation.declarationStatus;
+            const rn = s?.renewal ?? renewalOf(null);
+            items.push({ what: `connector attestation key ${String(h.reputation.publicKey).slice(0, 12)}…`, state: !h.reputation.declaration ? 'undeclared' : s ? (s.state === 'declared' ? rn.state : s.state) : 'unknown', expiresAt: rn.expiresAt, renewBy: rn.renewBy, daysLeft: rn.daysLeft, how: s === undefined ? `this connector (${h.version ?? 'older'}) does not report its expiry: update it to 16.16.0 or later` : h.reputation.renew ?? 'declare-node-key.ts --ledger --key <publicKey> --purposes attestation', source: healthUrl });
+          } else unreachable.push({ url: healthUrl, error: 'no key declaration in this health answer (needs 16.16.0 or later there)' });
+        } catch (e) { unreachable.push({ url: healthUrl, error: (e as Error).message }); }
+      }
+      // Your own mandates (signed in): ones you hold or granted that lapse soon. A lapsed mandate pauses the agent.
+      let mandatesChecked = false;
+      try {
+        const mk = await loadMarket(o);
+        if (mk.partyId) {
+          mandatesChecked = true;
+          for (const m of mk.state.mandates.filter((x) => x.agentPartyId === mk.partyId || x.grantedBy === mk.partyId)) {
+            const rn = renewalOf(m.limits.expiresAt);
+            if (rn.state === 'ok') continue;
+            items.push({ what: `mandate ${m.mandateId} (${m.grantedBy === mk.partyId ? `granted to ${m.agentPartyId}` : `from ${m.grantedBy}`})`, state: rn.state, expiresAt: rn.expiresAt, renewBy: rn.renewBy, daysLeft: rn.daysLeft, how: `cappz-market mandate ${m.agentPartyId} … (the principal grants a new one)`, source: `${mk.network} market` });
+          }
+        }
+      } catch { /* not signed in or the log is unreadable: keys only */ }
+      // Due: what needs someone to act. 'unknown' (a server too old to say) is listed, not counted.
+      const due = items.filter((i) => i.state !== 'ok' && i.state !== 'unknown');
+      return {
+        window: `${RENEW_WINDOW_DAYS} days before expiry`,
+        due: due.length,
+        items: items.sort((x, y) => (x.daysLeft ?? -1e9) - (y.daysLeft ?? -1e9)),
+        ...(unreachable.length ? { unreachable } : {}),
+        mandates: mandatesChecked ? 'checked' : 'not checked (not signed in)',
+        ...(!urls.length ? { next: 'Save the health URLs of your node agents and connector once: cappz-market reminders --add https://your.node/agents/timestamp,https://your.node' } : due.length ? { next: 'Renew the items marked renew-soon or expired; then run this again.' } : {}),
+      };
+    },
+  },
+  {
     name: 'verify-capsule',
     summary: 'Verify a context capsule someone pasted: who signed it, whether it is still valid, the COPE nodes it names, the identity claims and their state, and whether the named marketplace party declares that key.',
     params: [

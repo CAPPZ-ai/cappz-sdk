@@ -109,6 +109,7 @@ import {
 import { signEdgeTx, sha256HexOf } from '../../../src/lib/functions/edgeJobs.ts';
 import { loadNodeKey } from '../signingKey.ts';
 import { declarationHash, evaluateKey, type KeyDeclaration, type KeyRevocation } from '../../../src/lib/identity/keyDeclaration.ts';
+import { oncePerDay, renewalOf } from '../../../src/lib/identity/renewal.ts';
 import { deriveAddress, isValidClassicAddress } from 'xrpl';
 import { anchorRef, checkAnchor, discoverLedgerAnchors, isLedgerAnchor, rpcLedgerReader, xrplRpc, type LedgerAnchor } from './ledgerKeyz.ts';
 // 16.10.1: every paid agent reads payments over JSON-RPC with fallback servers (no per-check WebSocket).
@@ -227,6 +228,8 @@ const LEDGER_RECHECK_MS = 5 * 60_000;
 /** Last ledger answer per anchor, so the minute-by-minute reload asks the ledger at most every 5 minutes. */
 const ledgerChecks = new Map<string, { at: number; result: Awaited<ReturnType<typeof checkAnchor>> }>();
 let vouch: Vouch | null = null;
+/** 16.16.0: renewal warnings at most once a day (they were every minute in the last 14 days). */
+const remindDaily = oncePerDay();
 let revocations: KeyRevocation[] = [];
 /** Declarations a result may reference (by hash), kept so a 30-day bundle can carry every one its records name. */
 const seenDeclarations = new Map<string, KeyDeclaration>();
@@ -285,7 +288,7 @@ if (DECL_PATH || DISCOVER) {
       const next = await loadVouch();
       if (next.vouch?.hash !== vouch?.hash) console.log(next.vouch ? `[agents] signing declaration now ${next.vouch.hash.slice(0, 16)}… until ${next.vouch.expiresAt}` : `[agents] ${next.why}: signing paused until a valid declaration is in place`);
       vouch = next.vouch;
-      if (vouch && Date.parse(vouch.expiresAt) - Date.now() < 14 * DAY) console.warn(`[agents] the node key's declaration expires ${vouch.expiresAt}: renew it (declare-node-key.ps1, or tools/declare-node-key.ts --ledger)`);
+      if (vouch && renewalOf(vouch.expiresAt).state !== 'ok' && remindDaily('node-key')) console.warn(`[agents] the node key's declaration expires ${vouch.expiresAt}: renew it (declare-node-key.ps1, or tools/declare-node-key.ts --ledger)`);
     } catch (e) { console.warn(`[agents] declarations unreadable (${(e as Error).message}); keeping the last good declaration`); }
   }, 60_000);
 }
@@ -906,7 +909,7 @@ const docsFor = (name?: string) => ({
   verifier: `${PUBLIC_BASE}/verify.mjs`,
   agentCard: `${PUBLIC_BASE.replace(/\/agents$/, '')}/.well-known/agent-card.json`,
 });
-const signerInfo = () => ({ declaredBy: vouch ? { xrplAddress: vouch.address, walletPublicKey: vouch.wallet, declarationHash: vouch.hash, ...(vouch.anchor ? { onLedger: { network: vouch.anchor.network, txHash: vouch.anchor.txHash.toUpperCase() } } : {}), expiresAt: vouch.expiresAt, isPayTo: vouch.address === PAY_TO } : null });
+const signerInfo = () => ({ declaredBy: vouch ? { xrplAddress: vouch.address, walletPublicKey: vouch.wallet, declarationHash: vouch.hash, ...(vouch.anchor ? { onLedger: { network: vouch.anchor.network, txHash: vouch.anchor.txHash.toUpperCase() } } : {}), expiresAt: vouch.expiresAt, renewal: renewalOf(vouch.expiresAt), isPayTo: vouch.address === PAY_TO } : null });
 /** 16.7.0 — the instance's signed A2A card. Signing follows signed(): paused (served unsigned) while no valid declaration vouches for the key. */
 async function agentCard(): Promise<Response> {
   const peer = env('CAPPZ_AGENT_PEER_BASE', '')!.replace(/\/+$/, '');
@@ -1122,7 +1125,8 @@ async function handle(req: Request): Promise<Response> {
   // A person opening an agent's URL (e.g. from its marketplace card) lands on the guide.
   if (req.method === 'GET' && (!sub || sub === '/') && wantsHtml(req)) return Response.redirect(`${PUBLIC_BASE}/#try-${name}`, 302);
   if (req.method === 'GET' && (!sub || sub === '/agent' || sub === '/')) return json(200, { ...a.agent.card(), signerPublicKey: key!.publicKeyHex, ...signerInfo(), howToUse: a.howToUse, docs: docsFor(name) });
-  if (req.method === 'GET' && sub === '/health') return json(200, { ok: true, network: NETWORK, agent: name, payTo: PAY_TO, price: a.agent.offer.price });
+  // 16.16.0: the node key's declaration and when to renew it, so `cappz-market reminders` (and people) can see it.
+  if (req.method === 'GET' && sub === '/health') return json(200, { ok: true, network: NETWORK, agent: name, payTo: PAY_TO, price: a.agent.offer.price, nodeKey: { publicKeyHex: key!.publicKeyHex, declaration: vouch ? { by: vouch.address, ...(vouch.anchor ? { onLedger: anchorRef(vouch.anchor.network, vouch.anchor.txHash) } : {}), renewal: renewalOf(vouch.expiresAt) } : null, renew: 'declare-node-key.ps1, or tools/declare-node-key.ts --ledger' } });
   if (req.method === 'POST' && sub === '/jobs') {
     if (Number(req.headers.get('content-length') ?? 0) > DRAW_MAX_BODY) return json(413, { error: 'Requests are limited to 3 MB: send entriesSha256 and count for big lists.' });
     const body = await req.json().catch(() => null) as { input?: unknown } | null;
