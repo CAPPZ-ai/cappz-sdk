@@ -48,6 +48,8 @@ Add `"XRPL_SEED": "s…"` to `env` to use an existing wallet; otherwise call `ma
 
 ## Chat apps that take a connector URL (remote MCP)
 
+The simplest is the marketplace's hosted connector, `https://check.cappz.ai/mcp`: no setup and no sign-in. It finds and shows listings, makes handoff links, checks context capsules and finds skills, and holds no keys. To act with your own keys from such a chat instead:
+
 claude.ai, ChatGPT and API clients that accept a remote MCP server by URL cannot start a local process. Run the same tools over Streamable HTTP, still on your own computer or edge node:
 
 ```bash

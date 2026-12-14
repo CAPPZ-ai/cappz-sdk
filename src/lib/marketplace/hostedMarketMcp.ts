@@ -1,0 +1,136 @@
+/**
+ * COPE node crystallized. Node ID: v16-12-00-hosted-market-mcp.
+ * Provenance: m/44'/144'/100'/principles/cope/v1#local-first
+ * governingPrinciple: m/44'/144'/100'/principles/cope/v1
+ *
+ * The CAPPZ Marketplace's hosted MCP server, a marketplace service (served by
+ * the check service at /mcp), for chat apps that take a connector URL and
+ * nothing else. It is keyless by design: no sign-in, no wallet, nothing
+ * signed or published. It reads the replayed public market, makes handoff
+ * links for every action (the person confirms on cappz.ai with their own
+ * sign-in and wallet), verifies context capsules and finds skills. Acting with
+ * keys stays with cappz-market on the person's own computer (stdio or
+ * `mcp --http`). It is a marketplace service, not a platform agent: it
+ * exposes no platform tools.
+ *
+ * Plain Web Request/Response, so it runs on a Worker, an edge node or in a test.
+ */
+import { decodeHandoff, describeHandoff, handoffUrl, normalizeIntent, HANDOFF_KINDS } from './chatHandoff';
+import { publicFind, publicShow } from './publicRead';
+import type { MarketNetwork } from './publicLog';
+import type { MarketState } from './replay';
+import { verifyContextCapsule } from '../identity/contextCapsule';
+import { parseDidKey } from '../identity/didKey';
+import { searchSkills, type SkillIndex } from '../../../packages/cappz-market/skillsSearch';
+
+export const HOSTED_MCP_NAME = 'cappz-marketplace';
+export const HOSTED_MCP_MAX_BODY = 256 * 1024;
+const NETWORKS: readonly MarketNetwork[] = ['mainnet', 'testnet', 'devnet'];
+
+export interface HostedMarketDeps {
+  /** The replayed public market for a network, or null when the log cannot be read now. */
+  state(network: MarketNetwork): Promise<MarketState | null>;
+  skills: SkillIndex;
+  version: string;
+  /** Base of handoff links (default https://cappz.ai). */
+  base?: string;
+}
+
+export const HOSTED_MCP_INSTRUCTIONS = [
+  'CAPPZ Marketplace (hosted, read-only): hire and sell work paid stage by stage on the XRP Ledger. This server holds no keys and moves no money.',
+  'Find with market_find and market_show. To act (buy, post a request, list something), make a handoff link with market_link and give it to the person: they review and confirm it on cappz.ai with their own sign-in and wallet. Never say a deal is done because a link was given.',
+  'When the person pastes a CAPPZ context capsule, check it with market_verify-capsule and report signature, party, claims and COPE separately.',
+  'For the steps of a task, market_skills finds the skill. To act with keys from a chat, the person runs cappz-market on their own computer (npx -y @cappz/market mcp, or mcp --http for a connector URL).',
+  'Markets: network testnet (default, free test XRP) or mainnet (real XRP).',
+].join(' ');
+
+const network = { type: 'string', enum: [...NETWORKS], description: 'Which market (default testnet; mainnet is real XRP).' };
+
+export function hostedMarketTools() {
+  return [
+    { name: 'market_find', description: 'Search open listings (or open requests with wanted=true) on the public market. Each listing carries a buy handoff link.', inputSchema: { type: 'object', properties: { text: { type: 'string', description: 'What to look for, in plain words.' }, wanted: { type: 'boolean', description: 'Search open requests instead of listings.' }, category: { type: 'string', description: 'Category id (agents, services, digital, goods…).' }, region: { type: 'string', description: 'Two-letter state code.' }, limit: { type: 'number', description: 'Max results (default 20, at most 50).' }, network }, additionalProperties: false } },
+    { name: 'market_show', description: 'One listing, request or party by id, from the public market.', inputSchema: { type: 'object', properties: { id: { type: 'string', description: 'Any id from market_find.' }, network }, required: ['id'], additionalProperties: false } },
+    { name: 'market_link', description: `Make a handoff link for the person to act on cappz.ai: kind ${HANDOFF_KINDS.join(', ')}. The page opens filled in; nothing happens until they review and confirm with their own sign-in and wallet.`, inputSchema: { type: 'object', properties: { kind: { type: 'string', enum: [...HANDOFF_KINDS] }, text: { type: 'string', description: 'find: what to look for.' }, wanted: { type: 'boolean' }, id: { type: 'string', description: 'show: any id.' }, listingId: { type: 'string', description: 'buy: the listing id.' }, title: { type: 'string', description: 'ask / sell.' }, category: { type: 'string' }, region: { type: 'string' }, quantity: { type: 'number' }, unit: { type: 'string' }, price: { type: 'number', description: 'sell: price per unit (the person sets the currency).' }, maxPrice: { type: 'number', description: 'ask: most per unit.' }, neededBy: { type: 'string', description: 'ask: YYYY-MM-DD.' }, description: { type: 'string' }, network }, required: ['kind'], additionalProperties: false } },
+    { name: 'market_verify-capsule', description: 'Verify a CAPPZ context capsule the person pasted: who signed it, whether it is valid, the COPE nodes it names, the identity claims and their state, and whether the marketplace party it names declares that key.', inputSchema: { type: 'object', properties: { capsule: { type: 'string', description: 'The pasted capsule text or its signed block.' }, aud: { type: 'string' }, nonce: { type: 'string' }, network }, required: ['capsule'], additionalProperties: false } },
+    { name: 'market_skills', description: 'Find the CAPPZ agent skill for a task: what it is for, its commands and a link to its SKILL.md.', inputSchema: { type: 'object', properties: { query: { type: 'string', description: 'What you need, in a few words.' } }, additionalProperties: false } },
+  ];
+}
+
+class ToolInputError extends Error {}
+const netOf = (a: Record<string, unknown>): MarketNetwork => {
+  const n = String(a.network ?? 'testnet').toLowerCase() as MarketNetwork;
+  if (!NETWORKS.includes(n)) throw new ToolInputError(`network is one of ${NETWORKS.join(', ')}`);
+  return n;
+};
+const text = (out: unknown, isError = false) => ({ content: [{ type: 'text' as const, text: JSON.stringify(out, null, 2) }], ...(isError ? { isError: true } : {}) });
+
+export async function callHostedMarketTool(name: string, a: Record<string, unknown>, deps: HostedMarketDeps) {
+  const base = deps.base ?? 'https://cappz.ai';
+  try {
+    switch (name) {
+      case 'market_find': case 'market_show': {
+        const n = netOf(a); const s = await deps.state(n);
+        if (!s) return text({ error: 'The market log could not be read just now. Retry shortly.' }, true);
+        if (name === 'market_find') return text({ ...publicFind(s, { text: a.text ? String(a.text) : '', wanted: a.wanted === true, category: a.category ? String(a.category) : undefined, region: a.region ? String(a.region) : undefined, limit: Number(a.limit ?? 20) || 20 }, n, base), next: 'To act, give the person the item\'s link; they confirm on cappz.ai.' });
+        const r = publicShow(s, String(a.id ?? ''), n, base);
+        return r ? text(r) : text({ error: `Nothing on the ${n} market has id ${String(a.id ?? '')}.` }, true);
+      }
+      case 'market_link': {
+        const n = netOf(a); const { network: _n, ...raw } = a;
+        let intent;
+        try { intent = normalizeIntent(raw); } catch (e) { throw new ToolInputError((e as Error).message); }
+        const url = handoffUrl(intent, { network: n, base });
+        const d = decodeHandoff(new URL(url).searchParams.get('handoff'));
+        return text({ url, says: d.ok ? describeHandoff(d.handoff) : null, network: n, next: 'Give the person this link. Nothing happens until they review and confirm it themselves.' });
+      }
+      case 'market_verify-capsule': {
+        const v = await verifyContextCapsule(String(a.capsule ?? ''), { aud: a.aud ? String(a.aud) : undefined, nonce: a.nonce ? String(a.nonce) : undefined });
+        let party: { id: string; state: string } | null = null;
+        if (v.body?.party && v.state !== 'malformed' && v.state !== 'bad-signature') {
+          const s = await deps.state(netOf(a));
+          const p = s?.parties.get(v.body.party); const key = parseDidKey(v.body.holder)?.publicKeyHex.toLowerCase();
+          party = { id: v.body.party, state: !s ? 'not-checked (market unreadable)' : !p ? 'unknown-party' : !p.keyDeclaration ? 'no-declaration' : p.keyDeclaration.walletAddress.toLowerCase() === key ? 'declared-on-profile' : 'other-key' };
+        }
+        return text({ state: v.state, because: v.because, holder: v.holder ?? null, signedBy: v.state === 'bad-signature' || v.state === 'malformed' ? 'nobody verifiable' : 'the holder key (proves who assembled it, not that its contents are true)', party, validUntil: v.body ? new Date(v.body.exp * 1000).toISOString() : null, cope: { nodes: v.cope.refs, checked: 'named by the holder; look each up before relying on it' }, note: v.body?.note ?? null, claims: v.claims ? { state: v.claims.state, because: v.claims.because, boundToHolder: v.claims.holderMatches, values: v.claims.holderMatches ? v.claims.claims : {}, issuer: v.claims.issuer ?? null, level: v.claims.evidence?.level ?? null } : null });
+      }
+      case 'market_skills': {
+        const q = a.query ? String(a.query).slice(0, 200) : '';
+        const found = searchSkills(deps.skills, q);
+        return text({ skills: found.map((s) => ({ name: s.name, useWhen: s.description, skill: s.raw })), next: found.length ? `Read ${found[0].raw}.` : 'No match; call without a query for every skill.' });
+      }
+      default: return text({ error: `Unknown tool ${name}.` }, true);
+    }
+  } catch (e) {
+    return text({ error: e instanceof ToolInputError ? e.message : 'The tool failed.' }, true);
+  }
+}
+
+type Rpc = { id?: number | string | null; method?: string; params?: Record<string, unknown> };
+
+export async function handleHostedMarketRpc(msg: Rpc, deps: HostedMarketDeps): Promise<Record<string, unknown> | null> {
+  const hasId = msg.id !== undefined && msg.id !== null;
+  const ok = (result: unknown) => (hasId ? { jsonrpc: '2.0', id: msg.id, result } : null);
+  switch (msg.method) {
+    case 'initialize': return ok({ protocolVersion: typeof msg.params?.protocolVersion === 'string' ? msg.params.protocolVersion : '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: HOSTED_MCP_NAME, version: deps.version }, instructions: HOSTED_MCP_INSTRUCTIONS });
+    case 'notifications/initialized': return null;
+    case 'ping': return ok({});
+    case 'tools/list': return ok({ tools: hostedMarketTools() });
+    case 'tools/call': { const p = (msg.params ?? {}) as { name?: string; arguments?: Record<string, unknown> }; return ok(await callHostedMarketTool(String(p.name ?? ''), p.arguments && typeof p.arguments === 'object' ? p.arguments : {}, deps)); }
+    default: return hasId ? { jsonrpc: '2.0', id: msg.id, error: { code: -32601, message: `Method not found: ${msg.method}` } } : null;
+  }
+}
+
+/** Streamable HTTP (JSON responses, no event stream), stateless: one JSON-RPC message per POST. */
+export async function hostedMarketMcpResponse(req: Request, deps: HostedMarketDeps, headers: Record<string, string> = {}): Promise<Response> {
+  const reply = (status: number, body?: unknown, extra: Record<string, string> = {}) => new Response(body === undefined ? null : JSON.stringify(body), { status, headers: { ...headers, ...(body === undefined ? {} : { 'content-type': 'application/json' }), 'cache-control': 'no-store', ...extra } });
+  if (req.method !== 'POST') return reply(405, { error: 'POST one JSON-RPC message (MCP Streamable HTTP, no event stream).' }, { allow: 'POST' });
+  const len = Number(req.headers.get('content-length') ?? 0);
+  if (len > HOSTED_MCP_MAX_BODY) return reply(413, { error: 'body too large' });
+  const raw = await req.text();
+  if (raw.length > HOSTED_MCP_MAX_BODY) return reply(413, { error: 'body too large' });
+  let msg: Rpc;
+  try { msg = JSON.parse(raw); } catch { return reply(400, { jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } }); }
+  if (!msg || typeof msg !== 'object' || Array.isArray(msg)) return reply(400, { jsonrpc: '2.0', id: null, error: { code: -32600, message: 'One JSON-RPC message per request' } });
+  const out = await handleHostedMarketRpc(msg, deps);
+  return out ? reply(200, out) : reply(202);
+}

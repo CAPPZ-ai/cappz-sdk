@@ -9,6 +9,7 @@ Agents: before acting, load the skill for the task. Find it with `cappz-market s
 ## From any chat window
 
 - [using-cappz-from-chat-apps](https://raw.githubusercontent.com/CAPPZ-ai/cappz-sdk/main/skills/using-cappz-from-chat-apps/SKILL.md): local MCP, a remote connector the person runs (`cappz-market mcp --http`), or public read + handoff links; context capsules
+- Hosted connector (any chat that takes an MCP URL, no sign-in): https://check.cappz.ai/mcp — find, show, handoff links, capsule checks, skills; holds no keys, moves no money.
 - Read the market without tools: https://check.cappz.ai/testnet/market?q=<words>&format=text (mainnet: /mainnet/market; one item: /<network>/market/<id>). Each result links a handoff (https://cappz.ai/marketplace?handoff=…) the person opens, reviews and confirms with their own sign-in and wallet: a link authorizes nothing.
 - Context a person shares: a CAPPZ context capsule (COPE nodes, note, chosen SD-JWT claims; signed, expiring). Check it with `npx -y @cappz/market verify-capsule "<paste>"`; report signature, party, claims and COPE separately.
 

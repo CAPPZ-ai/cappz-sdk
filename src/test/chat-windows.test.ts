@@ -15,6 +15,7 @@ import { generateRecoveryPhrase, keyPairFromPhrase } from '../lib/auth/wallet/se
 import { copeNodePath } from '../lib/wallets/paths';
 import { mcpHttpHandler, MCP_INSTRUCTIONS, toolList } from '../../packages/cappz-market/mcp';
 import { COMMANDS } from '../../packages/cappz-market/commands';
+import { hostedMarketMcpResponse } from '../lib/marketplace/hostedMarketMcp';
 
 const NOW = '2026-12-14T12:00:00.000Z';
 const w = () => keyPairFromPhrase(generateRecoveryPhrase());
@@ -164,5 +165,41 @@ describe('cappz-market MCP over HTTP', () => {
     });
     const names = new Set(COMMANDS.map((c) => `market_${c.name}`));
     for (const t of MCP_INSTRUCTIONS.match(/market_[a-z-]+/g) ?? []) expect(names.has(t)).toBe(true);
+  });
+});
+
+describe('the marketplace\'s hosted MCP server (keyless marketplace service)', () => {
+  const skills = { about: '', repo: '', install: '', skills: [{ name: 'using-cappz-from-chat-apps', description: 'Use CAPPZ from any chat window', path: '', url: '', raw: 'https://example/SKILL.md', commands: [], tools: [], guides: [] }] };
+  const post = (body: unknown) => new Request('https://check.example/mcp', { method: 'POST', body: JSON.stringify(body) });
+
+  it('lists only read, link, capsule and skill tools: nothing that signs, publishes or moves money', async () => {
+    const r = await seedDemoMarket(NOW);
+    const deps = { state: async () => r.state, skills, version: '0.0.0' };
+    const list = await (await hostedMarketMcpResponse(post({ jsonrpc: '2.0', id: 1, method: 'tools/list' }), deps)).json();
+    expect(list.result.tools.map((t: { name: string }) => t.name)).toEqual(['market_find', 'market_show', 'market_link', 'market_verify-capsule', 'market_skills']);
+    const local = new Set(COMMANDS.filter((c) => c.money).map((c) => `market_${c.name}`));
+    for (const t of list.result.tools) expect(local.has(t.name)).toBe(false);
+    const init = await (await hostedMarketMcpResponse(post({ jsonrpc: '2.0', id: 2, method: 'initialize', params: {} }), deps)).json();
+    expect(init.result.serverInfo.name).toBe('cappz-marketplace');
+    expect(init.result.instructions).toContain('holds no keys');
+    expect((await hostedMarketMcpResponse(new Request('https://check.example/mcp'), deps)).status).toBe(405);
+    expect((await hostedMarketMcpResponse(post({ jsonrpc: '2.0', method: 'notifications/initialized' }), deps)).status).toBe(202);
+  });
+
+  it('finds listings with buy links, makes handoff links, verifies capsules and finds skills', async () => {
+    const r = await seedDemoMarket(NOW);
+    const deps = { state: async () => r.state, skills, version: '0.0.0' };
+    const call = async (name: string, args: Record<string, unknown>) => { const j = await (await hostedMarketMcpResponse(post({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name, arguments: args } }), deps)).json(); return { ...j.result, out: JSON.parse(j.result.content[0].text) }; };
+    const found = await call('market_find', {});
+    expect(found.out.forSale[0].buy).toContain('/marketplace?handoff=');
+    expect((await call('market_show', { id: found.out.forSale[0].id })).out.listing.id).toBe(found.out.forSale[0].id);
+    expect((await call('market_show', { id: 'nope' })).isError).toBe(true);
+    expect((await call('market_link', { kind: 'ask', title: 'Translate 10 pages', network: 'mainnet' })).out.says).toContain('mainnet');
+    expect((await call('market_link', { kind: 'release' })).isError).toBe(true);
+    expect((await call('market_find', { network: 'moonnet' })).isError).toBe(true);
+    const h = w();
+    const jws = await createContextCapsule({ holderPrivateKey: h.privateKey, holderPublicKeyHex: h.address, note: 'hi' });
+    expect((await call('market_verify-capsule', { capsule: formatCapsule(jws) })).out.state).toBe('valid');
+    expect((await call('market_skills', { query: 'chat window' })).out.skills[0].name).toBe('using-cappz-from-chat-apps');
   });
 });

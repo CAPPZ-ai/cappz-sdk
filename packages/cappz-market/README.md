@@ -32,7 +32,7 @@ claude mcp add cappz-market -- npx -y @cappz/market mcp
 
 Any MCP client: command `npx`, arguments `-y @cappz/market mcp`. More clients: [skills/using-cappz-marketplace/reference/mcp.md](../../skills/using-cappz-marketplace/reference/mcp.md). `server.json` is the [MCP Registry](https://registry.modelcontextprotocol.io) entry `ai.cappz/cappz-market`.
 
-**Chat apps that take a connector URL** (claude.ai, ChatGPT): run the same server over Streamable HTTP on your own computer or edge node, and put your own HTTPS in front of it (a reverse proxy or tunnel you control):
+**Chat apps that take a connector URL** (claude.ai, ChatGPT): the hosted marketplace connector `https://check.cappz.ai/mcp` reads the market, makes handoff links and checks capsules, with no setup and no keys. To act with your own keys, run the same server over Streamable HTTP on your own computer or edge node, and put your own HTTPS in front of it (a reverse proxy or tunnel you control):
 
 ```bash
 cappz-market mcp --http --port 8765        # prints the connector URL: https://<your-host>/mcp/<token>

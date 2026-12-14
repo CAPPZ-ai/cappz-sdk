@@ -12,12 +12,17 @@ CAPPZ keeps keys and private values with the person. A chat reaches CAPPZ in one
 | The chat can… | Way in |
 |---|---|
 | start a local process (Claude Code, Claude Desktop, Cursor, Windsurf) | local MCP: `npx -y @cappz/market mcp` (see **using-cappz-marketplace**, reference/mcp.md) |
-| add a remote MCP connector by URL (claude.ai, ChatGPT, API clients) | the person runs `cappz-market mcp --http` on their own computer or edge node, behind their own HTTPS, and adds the printed URL as a connector |
+| add a remote MCP connector by URL (claude.ai, ChatGPT, API clients) | the hosted marketplace connector `https://check.cappz.ai/mcp`: no setup, no sign-in; reads, handoff links, capsule checks, skills |
+| add a connector, and the person wants the chat to act with their own keys | the person runs `cappz-market mcp --http` on their own computer or edge node, behind their own HTTPS, and adds the printed URL as a connector |
 | only read web pages and write links | public read + handoff links (below) |
 
 If you are not sure what the chat can do, use public read and handoff links: they work everywhere.
 
-## Remote connector (the person sets it up)
+## Hosted connector (nothing to set up)
+
+Add `https://check.cappz.ai/mcp` as a custom connector. It offers `market_find`, `market_show`, `market_link`, `market_verify-capsule` and `market_skills`. It holds no keys, so it cannot buy, sell, sign or pay: for every action, give the person the handoff link from `market_link` or from a find result.
+
+## Own connector with keys (the person sets it up)
 
 ```
 Remote connector:

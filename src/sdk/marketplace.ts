@@ -53,3 +53,5 @@ export * from '../lib/xrpl/seedWallet';
 // 16.11.0 — chat windows: handoff links (an intent a person opens and confirms) and the public read shape (cards with handoff links).
 export * from '../lib/marketplace/chatHandoff';
 export * from '../lib/marketplace/publicRead';
+// 16.12.0 — the marketplace's hosted, keyless MCP server (a marketplace service on the check service).
+export * from '../lib/marketplace/hostedMarketMcp';

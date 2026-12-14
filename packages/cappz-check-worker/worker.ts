@@ -69,6 +69,10 @@ import { readBounded } from '../../src/lib/identity/edgeVerify';
 import { attributePublicLog, marketPartition, pullPublicLog, type PublicLogPort } from '../../src/lib/marketplace/publicLog';
 import { resolveMarket, type MarketState } from '../../src/lib/marketplace/replay';
 import { publicFind, publicReadText, publicShow } from '../../src/lib/marketplace/publicRead';
+import { hostedMarketMcpResponse } from '../../src/lib/marketplace/hostedMarketMcp';
+import SKILLS_INDEX_JSON from '../../skills/index.json';
+import type { SkillIndex } from '../cappz-market/skillsSearch';
+import { VERSION as SDK_VERSION } from '../cappz-market/version';
 import { currencyOf } from '../../src/lib/marketplace/paymentAssets';
 import { ed25519 } from '@noble/curves/ed25519.js';
 import { evaluationTarget, evaluateDeliverable, signVerdict, deliverableSha256Of, MAX_DELIVERABLE_BYTES, type EvaluationTarget } from '../../src/lib/marketplace/stageEvaluation';
@@ -133,7 +137,7 @@ export interface Env {
 
 type Net = 'mainnet' | 'testnet';
 const NETS: Net[] = ['mainnet', 'testnet'];
-const CORS = { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'content-type, content-digest, signature, signature-input, cappz-wallet, cappz-party', 'access-control-allow-methods': 'GET, POST, OPTIONS' };
+const CORS = { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'content-type, content-digest, signature, signature-input, cappz-wallet, cappz-party, mcp-protocol-version, mcp-session-id', 'access-control-allow-methods': 'GET, POST, OPTIONS' };
 /** The card's version follows the SDK release that ships this worker. */
 export const SERVICE_VERSION = '15.38.0';
 const json = (code: number, body: unknown) => new Response(JSON.stringify(body, null, 2), { status: code, headers: { 'content-type': 'application/json; charset=utf-8', ...CORS } });
@@ -568,6 +572,10 @@ export default {
         const { ledgerIndex: _l, reserveBase: _b, reserveInc: _i, ...facts } = (ledger ?? {}) as Record<string, unknown>;
         return json(200, signReputation(buildReputationAttestation(state, repu[2], network, new Date().toISOString(), { ledger: ledger ? facts as never : null }), env.CHECK_SIGNING_SEED));
       }
+      // v16-12-00 the marketplace's hosted MCP server (a marketplace service, keyless: reads, handoff links, capsule checks, skills).
+      if (url.pathname === '/mcp' || url.pathname === '/mcp/') {
+        return hostedMarketMcpResponse(req, { state: (n) => (n === 'devnet' ? Promise.resolve(null) : marketState(env, n as Net)), skills: SKILLS_INDEX_JSON as SkillIndex, version: SDK_VERSION }, CORS);
+      }
       // v16-11-00 public read for chat windows that can only fetch a URL: the replayed public log as cards with handoff links.
       const mr = /^\/(mainnet|testnet)\/market(?:\/([A-Za-z0-9._:-]{1,96}))?$/.exec(url.pathname);
       if (mr) {
@@ -580,7 +588,7 @@ export default {
         return result ? json(200, result) : json(404, { error: `Nothing on the ${network} market has id ${mr[2]}.` });
       }
       if (req.method === 'GET' && (url.pathname === '/' || url.pathname === '/key')) {
-        return json(200, { service: 'CAPPZ counterparty check', price: `${env.PRICE_XRP || '0.01'} XRP per check`, networks: Object.fromEntries(NETS.map((n) => [n, `${url.origin}/${n}`])), signature: { alg: 'Ed25519', publicKey }, howToUse: 'cappz-market check <address|party> [--network mainnet] — or POST /<network>/jobs {"input": {"address": "r…"}} → pay the stage shown → GET /<network>/jobs/<id>/stages/0/result', approvals: 'Free: POST /<network>/authorize {"contractId", "milestone", "tx"} → a signed approval of that exact unsigned escrow transaction or token stage payment, or the reasons it is refused. Rules: https://github.com/CAPPZ-ai/cappz-sdk/blob/main/src/lib/marketplace/signingApproval.ts', reputation: 'Free: GET /<network>/reputation/<partyId> → a signed reputation attestation.', market: 'Free: GET /<network>/market?q=<words>[&wanted=true][&format=text] → listings (or requests) with handoff links a person opens to act; GET /<network>/market/<id> → one listing, request or party.', agentCard: `${url.origin}/.well-known/agent-card.json`, rules: 'https://github.com/CAPPZ-ai/cappz-sdk/blob/main/src/lib/marketplace/counterpartyCheck.ts',
+        return json(200, { service: 'CAPPZ counterparty check', price: `${env.PRICE_XRP || '0.01'} XRP per check`, networks: Object.fromEntries(NETS.map((n) => [n, `${url.origin}/${n}`])), signature: { alg: 'Ed25519', publicKey }, howToUse: 'cappz-market check <address|party> [--network mainnet] — or POST /<network>/jobs {"input": {"address": "r…"}} → pay the stage shown → GET /<network>/jobs/<id>/stages/0/result', approvals: 'Free: POST /<network>/authorize {"contractId", "milestone", "tx"} → a signed approval of that exact unsigned escrow transaction or token stage payment, or the reasons it is refused. Rules: https://github.com/CAPPZ-ai/cappz-sdk/blob/main/src/lib/marketplace/signingApproval.ts', reputation: 'Free: GET /<network>/reputation/<partyId> → a signed reputation attestation.', mcp: `Free, keyless: ${url.origin}/mcp is the marketplace's hosted MCP server (Streamable HTTP, no sign-in): find, show, handoff links, context-capsule checks, skills.`, market: 'Free: GET /<network>/market?q=<words>[&wanted=true][&format=text] → listings (or requests) with handoff links a person opens to act; GET /<network>/market/<id> → one listing, request or party.', agentCard: `${url.origin}/.well-known/agent-card.json`, rules: 'https://github.com/CAPPZ-ai/cappz-sdk/blob/main/src/lib/marketplace/counterpartyCheck.ts',
           skills: SKILL_INDEX, checkSkill: AGENT_SKILLS.check.skill,
           agents: { ...Object.fromEntries(AGENT_NAMES.map((a) => [a, { name: AGENT_TEXT[a].name, price: `${agentPrice(env, a)} XRP per job`, networks: Object.fromEntries(NETS.map((n) => [n, `${url.origin}/${n}/${a}`])), howToUse: AGENT_TEXT[a].howToUse, ...AGENT_SKILLS[a] }])),
             payee: { name: 'CAPPZ payee confirmation', price: `${payeePrices(env).platform} XRP platform fee + ${payeePrices(env).service} XRP per confirmation`, networks: Object.fromEntries(NETS.map((n) => [n, `${url.origin}/${n}/payee`])), howToUse: PAYEE_HOW, ...AGENT_SKILLS.payee } } });
