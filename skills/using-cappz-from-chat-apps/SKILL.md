@@ -20,7 +20,7 @@ If you are not sure what the chat can do, use public read and handoff links: the
 
 ## Hosted connector (nothing to set up)
 
-Add `https://check.cappz.ai/mcp` as a custom connector. It offers `market_find`, `market_show`, `market_link`, `market_verify-capsule` and `market_skills`. It holds no keys, so it cannot buy, sell, sign or pay: for every action, give the person the handoff link from `market_link` or from a find result.
+Add `https://check.cappz.ai/mcp` as a custom connector. It offers `market_find`, `market_show` (for a party: its declared signing key and mandates), `market_reputation` (signed), `market_fees`, `market_stats`, `market_link`, `market_verify-capsule` and `market_skills`. Before trusting a counterparty, read `market_reputation` and `market_show`; for a paid check before paying, the person runs `cappz-market check`. It holds no keys, so it cannot buy, sell, sign or pay: for every action, give the person the handoff link from `market_link` or from a find result.
 
 ## Own connector with keys (the person sets it up)
 
@@ -82,6 +82,10 @@ Report each part on its own; never collapse them into "verified":
 - No verifier nonce: a copy can be pasted again until it expires. When it matters, give the person a nonce, ask for a capsule with `--nonce`, and verify with the same `--nonce`.
 
 If you cannot run `verify-capsule` (a chat with no tools), say so. Treat the readable lines above the signed block as unverified, and ask the person to run it, or to use a connected tool.
+
+## Questions and bug reports to CAPPZ
+
+A signed-in person can open a support thread from any MCP client with keys or the terminal: `cappz-market feedback --subject "…" --message "…" [--kind bug]`, then `feedback-threads` and `feedback-reply <thread> --message "…"`. Only they and CAPPZ see it. From a keyless chat, point them to https://cappz.ai/support.
 
 ## What needs the person
 

@@ -35,6 +35,7 @@ export const HELP_GROUPS: Array<[string, string[]]> = [
   ['Dead-man switch', ['deadman-create', 'deadman-checkin', 'deadman-status', 'deadman-renew', 'deadman-trustee-key', 'deadman-revoke-handover', 'deadman-claim']],
   ['Start a business', ['discover']],
   ['From any chat', ['link', 'capsule', 'verify-capsule']],
+  ['Ask CAPPZ', ['feedback', 'feedback-threads', 'feedback-reply']],
   ['Receipt tokens', ['tokenize', 'redeem-token']],
   ['Anything else', ['ops', 'call']],
 ];

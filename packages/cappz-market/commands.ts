@@ -45,7 +45,7 @@ import { bankAccountDigest, bindingOf, buildPayeeAnchor, buildPayeeInstructions,
 import type { MarketplaceVerb } from '../../src/lib/marketplace/marketplaceVerbs';
 import type { ContractView, Currency, ListingContent, PartyKind, PartyProfile, PartyRole, SupplyOfferContent, SupplyRequestContent } from '../../src/lib/marketplace/types';
 import type { ListingView, MarketState, RequestView } from '../../src/lib/marketplace/replay';
-import { ToolError, agentKey, agentSigningKey, boxKey, ensureAgentKey, getDiscovery, homeDir, loadMarket, publicEntries, marketNetwork, marketUrl, newWallet, partyIdForAccount, recallSecret, rememberSecret, requireWallet, resetDemo, session, signIn, wallet, walletStatus, type GlobalOptions, type Market } from './context';
+import { ToolError, callHostedFunction, agentKey, agentSigningKey, boxKey, ensureAgentKey, getDiscovery, homeDir, loadMarket, publicEntries, marketNetwork, marketUrl, newWallet, partyIdForAccount, recallSecret, rememberSecret, requireWallet, resetDemo, session, signIn, wallet, walletStatus, type GlobalOptions, type Market } from './context';
 import { agentRequestHook, signAgentRequest, type RequestSignHook } from '../../src/lib/marketplace/agentRequestAuth';
 import { acceptanceProblems, type AcceptanceSpec } from '../../src/lib/marketplace/acceptance';
 import { milestonePlanPresets } from '../../src/lib/marketplace/rules';
@@ -2062,6 +2062,36 @@ export const COMMANDS: Command[] = [
         claims: v.claims ? { state: v.claims.state, because: v.claims.because, boundToHolder: v.claims.holderMatches, values: v.claims.holderMatches ? v.claims.claims : {}, issuer: v.claims.issuer ?? null, level: v.claims.evidence?.level ?? null } : null,
       };
     },
+  },
+  {
+    name: 'feedback',
+    summary: 'Ask CAPPZ a question or send feedback, a bug or an assessment request, as the signed-in person: it opens a support thread and the support agent replies at once. Only you and CAPPZ see it.',
+    params: [
+      { name: 'subject', type: 'string', description: 'One line.', required: true },
+      { name: 'message', type: 'string', description: 'What you need (or @file).', required: true },
+      { name: 'kind', type: 'string', description: 'inquiry (default), feedback, bug or assessment.' },
+    ],
+    async run(a) {
+      const kind = str(a, 'kind', 'inquiry');
+      if (!['inquiry', 'feedback', 'bug', 'assessment'].includes(kind)) throw new ToolError('--kind is inquiry, feedback, bug or assessment.');
+      const out = await callHostedFunction('feedback', { action: 'create', kind, subject: str(a, 'subject'), message: (await textOrFile(a.message)) ?? '' });
+      return { ...out, next: 'Read replies with: cappz-market feedback-threads' };
+    },
+  },
+  {
+    name: 'feedback-threads',
+    summary: 'Your own support threads with CAPPZ and every reply. You never see anyone else\'s.',
+    params: [],
+    async run() { const out = await callHostedFunction('feedback', { action: 'mine' }); return { ...out, next: 'Answer one with: cappz-market feedback-reply <thread id> --message "…"' }; },
+  },
+  {
+    name: 'feedback-reply',
+    summary: 'Add a message to one of your support threads.',
+    params: [
+      { name: 'thread', type: 'string', description: 'Thread id from feedback-threads.', required: true, positional: true },
+      { name: 'message', type: 'string', description: 'Your message (or @file).', required: true },
+    ],
+    async run(a) { return callHostedFunction('feedback', { action: 'reply', threadId: str(a, 'thread'), message: (await textOrFile(a.message)) ?? '' }); },
   },
   {
     name: 'skills',

@@ -372,6 +372,8 @@
       "raw": "https://raw.githubusercontent.com/CAPPZ-ai/cappz-sdk/main/skills/using-cappz-from-chat-apps/SKILL.md",
       "commands": [
         "capsule",
+        "check",
+        "feedback",
         "link",
         "verify-capsule"
       ],

@@ -64,6 +64,9 @@ Generated from the tool's command table (packages/cappz-market/commands.ts). Eve
 - [link](#link)
 - [capsule](#capsule)
 - [verify-capsule](#verify-capsule)
+- [feedback](#feedback)
+- [feedback-threads](#feedback-threads)
+- [feedback-reply](#feedback-reply)
 - [skills](#skills)
 - [ops](#ops)
 - [call](#call)
@@ -943,6 +946,40 @@ Verify a context capsule someone pasted: who signed it, whether it is still vali
 | `--nonce` | string |  | The nonce you gave (when you asked for the capsule). |
 
 MCP tool: `market_verify-capsule`.
+
+## feedback
+
+`cappz-market feedback`
+
+Ask CAPPZ a question or send feedback, a bug or an assessment request, as the signed-in person: it opens a support thread and the support agent replies at once. Only you and CAPPZ see it.
+
+| Option | Type | Required | What it is |
+|---|---|---|---|
+| `--subject` | string | yes | One line. |
+| `--message` | string | yes | What you need (or @file). |
+| `--kind` | string |  | inquiry (default), feedback, bug or assessment. |
+
+MCP tool: `market_feedback`.
+
+## feedback-threads
+
+`cappz-market feedback-threads`
+
+Your own support threads with CAPPZ and every reply. You never see anyone else's.
+
+MCP tool: `market_feedback-threads`.
+
+## feedback-reply
+
+`cappz-market feedback-reply <thread>`
+
+Add a message to one of your support threads.
+
+| Option | Type | Required | What it is |
+|---|---|---|---|
+| `--message` | string | yes | Your message (or @file). |
+
+MCP tool: `market_feedback-reply`.
 
 ## skills
 

@@ -176,7 +176,7 @@ describe('the marketplace\'s hosted MCP server (keyless marketplace service)', (
     const r = await seedDemoMarket(NOW);
     const deps = { state: async () => r.state, skills, version: '0.0.0' };
     const list = await (await hostedMarketMcpResponse(post({ jsonrpc: '2.0', id: 1, method: 'tools/list' }), deps)).json();
-    expect(list.result.tools.map((t: { name: string }) => t.name)).toEqual(['market_find', 'market_show', 'market_link', 'market_verify-capsule', 'market_skills']);
+    expect(list.result.tools.map((t: { name: string }) => t.name)).toEqual(['market_find', 'market_show', 'market_link', 'market_verify-capsule', 'market_reputation', 'market_fees', 'market_stats', 'market_skills']);
     const local = new Set(COMMANDS.filter((c) => c.money).map((c) => `market_${c.name}`));
     for (const t of list.result.tools) expect(local.has(t.name)).toBe(false);
     const init = await (await hostedMarketMcpResponse(post({ jsonrpc: '2.0', id: 2, method: 'initialize', params: {} }), deps)).json();
@@ -201,5 +201,33 @@ describe('the marketplace\'s hosted MCP server (keyless marketplace service)', (
     const jws = await createContextCapsule({ holderPrivateKey: h.privateKey, holderPublicKeyHex: h.address, note: 'hi' });
     expect((await call('market_verify-capsule', { capsule: formatCapsule(jws) })).out.state).toBe('valid');
     expect((await call('market_skills', { query: 'chat window' })).out.skills[0].name).toBe('using-cappz-from-chat-apps');
+  });
+});
+
+describe('the hosted connector replaces the platform MCP server\'s read tools', () => {
+  const skills = { about: '', repo: '', install: '', skills: [] };
+  const post = (body: unknown) => new Request('https://check.example/mcp', { method: 'POST', body: JSON.stringify(body) });
+
+  it('shows who speaks for a party, signs reputation through the host, and reports fees and usage', async () => {
+    const r = await seedDemoMarket(NOW);
+    const entries = r.txs.map((tx) => ({ tx, author: 'a', actingParty: null, receivedAt: NOW }));
+    let asked = '';
+    const deps = { state: async () => r.state, skills, version: '0.0.0', now: () => NOW, entries: async () => entries as never, reputation: async (_n: string, id: string) => { asked = id; return { attestation: { partyId: id }, signature: { alg: 'Ed25519' } }; } };
+    const call = async (name: string, args: Record<string, unknown>) => { const j = await (await hostedMarketMcpResponse(post({ jsonrpc: '2.0', id: 9, method: 'tools/call', params: { name, arguments: args } }), deps)).json(); return { ...j.result, out: JSON.parse(j.result.content[0].text) }; };
+    const party = (await call('market_show', { id: 'agent-petalbot' })).out.party;
+    expect(party.signingKey.state).toBeTruthy();
+    expect(Array.isArray(party.mandates)).toBe(true);
+    expect(party.mandates.some((m: { agent: string }) => m.agent === 'agent-petalbot')).toBe(true);
+    expect((await call('market_reputation', { party: 'agent-petalbot' })).out.signature.alg).toBe('Ed25519');
+    expect(asked).toBe('agent-petalbot');
+    expect((await call('market_reputation', { party: 'x', network: 'devnet' })).isError).toBe(true);
+    expect((await call('market_fees', {})).out).toHaveProperty('schedule');
+    const stats = (await call('market_stats', { period: 'month' })).out;
+    expect(stats.totals.entries).toBe(entries.length);
+    expect((await call('market_stats', { period: 'decade' })).isError).toBe(true);
+    // Without the host's hooks the tools say so instead of inventing an answer.
+    const bare = { state: async () => r.state, skills, version: '0.0.0' };
+    const j = await (await hostedMarketMcpResponse(post({ jsonrpc: '2.0', id: 10, method: 'tools/call', params: { name: 'market_stats', arguments: {} } }), bare)).json();
+    expect(j.result.isError).toBe(true);
   });
 });

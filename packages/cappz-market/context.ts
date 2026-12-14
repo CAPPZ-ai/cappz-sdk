@@ -146,6 +146,19 @@ export async function session(required = true): Promise<Session | null> {
   return s;
 }
 
+/**
+ * 16.13.0: call one of CAPPZ's hosted functions as the signed-in person (their own session, never a service key).
+ * Used for Inquiry & Feedback, which keeps per-person privacy on the host; nothing here holds a wallet key.
+ */
+export async function callHostedFunction(name: string, body: Record<string, unknown>): Promise<Record<string, unknown>> {
+  const s = await session(true);
+  const d = await getDiscovery();
+  const res = await fetch(`${d.mirror.url}/functions/v1/${name}`, { method: 'POST', headers: { apikey: d.mirror.publishableKey, authorization: `Bearer ${s!.accessToken}`, 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  const json = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+  if (!res.ok) throw new ToolError(`${name} answered ${res.status}: ${String(json.error ?? json.message ?? 'no reason given')}.`, res.status === 403 ? 'Your account needs Users-group membership; ask at https://cappz.ai/support.' : undefined);
+  return json;
+}
+
 function mirrorPort(token: string | null, partition: string): PublicLogPort {
   return {
     async insert(rows) {
