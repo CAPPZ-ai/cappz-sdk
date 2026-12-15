@@ -176,8 +176,10 @@ const XML_VALIDATE_PRICE = Number(env('CAPPZ_XML_VALIDATE_PRICE_XRP', '0.05'));
 const ALIGN_PRICE = Number(env('CAPPZ_ALIGN_PRICE_XRP', '0.05'));
 // 16.21.0 — world-model alignment proof (prove.ts): off unless a prover service is named (prover/server.ts on a Linux host).
 const PROVE_PRICE = Number(env('CAPPZ_PROVE_PRICE_XRP', '0.5'));
-const PROVER_URL = env('CAPPZ_PROVER_URL', '')!.replace(/\/+$/, '');
-const PROVER_TOKEN = env('CAPPZ_PROVER_TOKEN', '')!;
+// 16.21.1: quotes and spaces around a value (a hand-edited env file) are not part of it.
+const bare = (v: string) => v.trim().replace(/^(["'])(.*)\1$/, '$2').trim();
+const PROVER_URL = bare(env('CAPPZ_PROVER_URL', '')!).replace(/\/+$/, '');
+const PROVER_TOKEN = bare(env('CAPPZ_PROVER_TOKEN', '')!);
 // 16.9.0: wakeup, snapshot, monitor, and the free testnet trial (never on mainnet; off unless CAPPZ_TRIAL_UNTIL is set).
 const WAKEUP_PRICE = Number(env('CAPPZ_WAKEUP_PRICE_XRP', '0.01'));
 const WAKEUP_MAX_DAYS = Number(env('CAPPZ_WAKEUP_MAX_DAYS', '30'));

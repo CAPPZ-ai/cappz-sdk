@@ -7,8 +7,12 @@
  * the proof records of the skill's examples).
  */
 import { describe, expect, it } from 'vitest';
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { signEdgeTx } from '../lib/functions/edgeJobs';
+import { canonicalJson } from '../lib/identity/canonical';
 import { createProve } from '../../packages/cappz-edge-node/agents/prove';
 import { createProver } from '../../packages/cappz-edge-node/prover/server';
 import type { JobEvent, JobStore, LedgerTx } from '../lib/agentKit/paidAgent';
@@ -158,5 +162,31 @@ describe('edge node prove agent', () => {
     await b.pv.agent.retry(jobId);
     expect(b.signedCalls).toHaveLength(1);
     expect(b.signedCalls[0].payload).toMatchObject({ verdict: 'equivalent', state: 'proved' });
+  });
+});
+
+// 16.21.1 — verify.mjs reads a prove result {proof, lean}: the signature, the proof record's hash and the Lean file's.
+describe('verify.mjs and a prove result', () => {
+  it('passes a signed proof whose Lean file matches, and fails a changed file', async () => {
+    const k = await crypto.subtle.generateKey({ name: 'Ed25519' }, true, ['sign', 'verify']) as CryptoKeyPair;
+    const key = { privateKey: k.privateKey, publicKeyHex: Array.from(new Uint8Array(await crypto.subtle.exportKey('raw', k.publicKey)), (b) => b.toString(16).padStart(2, '0')).join('') };
+    const source = '-- certificate\n';
+    const record = { format: PROOF_FORMAT, state: 'proved', lean: { sourceSha256: await sha256HexOf(source) }, hottlean: { commit: 'c'.repeat(40) } };
+    const proof = await signEdgeTx({ sourceAddress: PAY_TO, targetAddress: `${PAY_TO}/align/x/proof`, txId: 'WorldModelAlignmentProved-1', timestamp: '2026-12-15T22:00:00.000Z', eventType: 'WorldModelAlignmentProved',
+      payload: { jobId: 'job-0000000000000001', state: 'proved', verdict: 'refines', univalent: false, from: { id: 'a', version: '1' }, to: { id: 'b', version: '1' }, proof: record, proofSha256: await sha256HexOf(canonicalJson(record)), network: 'testnet', governingPrinciple: 't' } }, key);
+    const tmp = mkdtempSync(join(tmpdir(), 'cappz-prove-'));
+    const run = (doc: unknown) => {
+      const file = join(tmp, `${Math.random().toString(36).slice(2)}.json`);
+      writeFileSync(file, JSON.stringify(doc));
+      const r = spawnSync(process.execPath, [resolve(__dirname, '../../packages/cappz-edge-node/agents/docs/verify.mjs'), file, key.publicKeyHex, '--offline'], { encoding: 'utf8' });
+      return { code: r.status, out: r.stdout + r.stderr };
+    };
+    const ok = run({ proof, lean: { file: 'x.lean', source } });
+    expect(ok.out).toMatch(/OK +proofSha256 matches/);
+    expect(ok.out).toMatch(/OK +the Lean file matches/);
+    expect(ok.code).toBe(0);
+    const bad = run({ proof, lean: { file: 'x.lean', source: source + ' ' } });
+    expect(bad.out).toMatch(/FAIL the Lean file matches/);
+    expect(bad.code).not.toBe(0);
   });
 });

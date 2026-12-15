@@ -129,7 +129,11 @@ export async function createProve(d: ProveDeps) {
     const univalent = (body as { input?: { univalent?: unknown } }).input?.univalent === true;
     const p = await provable(r.from, r.to, r.alignment, { univalent });
     if (!p.ok) return { code: 422, body: { error: `Not provable, so nothing was opened and nothing is due: ${p.because}`, report: p.report } };
-    const h = await f(`${base}/health`, { signal: AbortSignal.timeout(10_000) }).then((x) => x.json()).catch(() => null) as { ok?: boolean; queued?: number; maxQueue?: number } | null;
+    const h = await f(`${base}/health`, { signal: AbortSignal.timeout(10_000) }).then((x) => x.json()).catch((e) => {
+      // 16.21.1: say why, once per failure, so a blocked route (an outbound firewall rule) is visible in the node's log.
+      console.warn(`[agents] prove: the prover at ${base} did not answer /health: ${(e as Error).message}${(e as Error).cause ? ` (${String((e as { cause?: unknown }).cause)})` : ''}`);
+      return null;
+    }) as { ok?: boolean; queued?: number; maxQueue?: number } | null;
     if (!h?.ok) return { code: 503, body: { error: 'The prover is not answering right now; nothing was opened and nothing is due. Try again later.' } };
     if ((h.queued ?? 0) >= (h.maxQueue ?? 1)) return { code: 503, body: { error: 'The prover\'s queue is full; nothing was opened and nothing is due. Try again in a few minutes.' } };
     sweep();

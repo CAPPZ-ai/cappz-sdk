@@ -8,7 +8,8 @@
 // or a key exposure report {report, details, vault?, plans} (16.2.0: key-exposure),
 // or an XML validation result {report} (16.7.0: xml-validate; --message <file.xml> checks your copy's SHA-256),
 // or a web snapshot {record, bodyBase64?}, an uptime report {report, checks} or a wake-up log {report}, or one wake-up call
-// body {record} (16.9.0: snapshot, monitor, wakeup).
+// body {record} (16.9.0: snapshot, monitor, wakeup),
+// or a world-model alignment proof {proof, lean} (16.21.1: prove; checks the proof record's and the Lean file's SHA-256).
 //   node verify.mjs --hash-entries list.txt   prints a list's entriesSha256 and count (one entry per line, trimmed, blanks dropped)
 // expected signer: the node key (64 hex), the declaring wallet's public key (66 hex), or its XRPL address (r…).
 // How a record is signed: txHash = sha256(canonical JSON of the record without
@@ -272,7 +273,7 @@ const evidence = evidenceAt > 0 ? JSON.parse(await readText(args.splice(evidence
 const declarations = [doc, evidence].flatMap((x) => [...(Array.isArray(x.declarations) ? x.declarations : []), ...(x.declaration ? [x.declaration] : [])]);
 const revocations = [doc, evidence].flatMap((x) => (Array.isArray(x.revocations) ? x.revocations : []));
 const expected = args[1]?.trim();
-const main = doc.receipt ?? doc.bundle ?? doc.draw ?? doc.report ?? doc.record ?? doc;
+const main = doc.receipt ?? doc.bundle ?? doc.draw ?? doc.proof ?? doc.report ?? doc.record ?? doc;
 const checks = [];
 const check = (label, ok) => { checks.push(ok); console.log(`${ok ? 'OK  ' : 'FAIL'} ${label}`); };
 
@@ -347,6 +348,14 @@ if (doc.report && main.eventType === 'XmlMessageValidated') {
     check(`every decision and alert signed by the same key (${extra.length - bad}/${extra.length})`, bad === 0);
     if (who.ok) check(`every decision's key declared by the same wallet (${extra.length - undeclared}/${extra.length})`, undeclared === 0);
   }
+}
+if (doc.proof && main.eventType === 'WorldModelAlignmentProved') {
+  // 16.21.1 prove: the proof record is the one signed, and the Lean file is the one it names; re-check it with lake env lean.
+  const p = main.payload ?? {};
+  console.log(`     ${p.state} (${p.verdict}${p.univalent ? ', univalent' : ''}) ${p.from?.id}@${p.from?.version} → ${p.to?.id}@${p.to?.version}; HoTTLean ${String(p.proof?.hottlean?.commit).slice(0, 12)}`);
+  check('proofSha256 matches the signed proof record', !!p.proof && p.proofSha256 === (await sha256(canonical(p.proof))));
+  if (typeof doc.lean?.source === 'string') check('the Lean file matches the proof record (lean.sourceSha256)', (await sha256(doc.lean.source)) === p.proof?.lean?.sourceSha256);
+  else console.log('     no Lean file in this document: re-check needs the result\'s lean.source');
 }
 if (doc.record && main.eventType === 'WebPageCaptured') {
   // 16.9.0 snapshot: the page you hold is the page the node captured.
