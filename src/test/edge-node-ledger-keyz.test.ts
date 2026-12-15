@@ -75,7 +75,9 @@ describe('on-ledger KeyZ declarations: rules', () => {
   });
 
   it('checkAnchor reads the declaration and the account history after it from the ledger', async () => {
-    const declE = ledgerEntry(ACCOUNT, memo, Date.now() - 1000, 200);
+    // Reads the real clock, so the declaration is dated now: the T0 one expired on 2026-12-15.
+    const live = { ...(declarationMemo(NODE, ['signing'], 30, Date.now()) as Extract<ReturnType<typeof declarationMemo>, { op: 'declare' }>), n: 'x' };
+    const declE = ledgerEntry(ACCOUNT, live, Date.now() - 1000, 200);
     const revE = ledgerEntry(ACCOUNT, { v: 1, op: 'revoke', tx: declE.hash }, Date.now(), 201);
     let history: unknown[] = [];
     const rpc: Rpc = async (_n, method, params) => {
