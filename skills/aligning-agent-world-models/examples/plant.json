@@ -1,0 +1,65 @@
+{
+  "format": "cappz-world-model/1",
+  "id": "example/energy-plant",
+  "version": "1",
+  "vocabularies": {
+    "energy": "example/energy-anchor@1",
+    "grid": "example/grid-anchor@1"
+  },
+  "concepts": [
+    {
+      "id": "PlantOffer",
+      "label": "Plant offer",
+      "commitments": [
+        "energy:offer/firm-capacity"
+      ],
+      "fields": [
+        {
+          "id": "node",
+          "type": "string",
+          "commitments": [
+            "grid:node/id"
+          ],
+          "required": true
+        },
+        {
+          "id": "capacity",
+          "type": "number",
+          "unit": "kW",
+          "commitments": [
+            "energy:capacity/guaranteed"
+          ],
+          "required": true
+        },
+        {
+          "id": "rampRate",
+          "type": "number",
+          "unit": "kW/min",
+          "commitments": [
+            "energy:ramp/rate"
+          ]
+        },
+        {
+          "id": "contract",
+          "type": "enum",
+          "values": [
+            "Firm",
+            "Interruptible"
+          ],
+          "commitments": [
+            "energy:obligation/kind"
+          ],
+          "required": true
+        },
+        {
+          "id": "reliability",
+          "type": "number",
+          "unit": "1",
+          "commitments": [
+            "energy:probability/delivery"
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -7,7 +7,7 @@
  * - compose.ts: composition through anchor models and coherence of routes and loops.
  * - suggest.ts: a first proposal from stated commitments, types and units (never labels).
  * - units.ts: dimensions and exact conversion factors.
- * - lean.ts: the proof level: a HoTTLean certificate for an equivalent alignment, and how to read Lean's verdict.
+ * - lean.ts: the proof level: a HoTTLean certificate for an equivalent or refining alignment (records as balanced Σ-trees), and how to read Lean's verdict.
  */
 export * from './types';
 export * from './units';

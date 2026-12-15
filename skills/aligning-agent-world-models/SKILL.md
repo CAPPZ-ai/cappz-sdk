@@ -60,22 +60,27 @@ The node checks the specs when the job opens and does not keep them. The signed 
 
 ## Proof level (HoTTLean)
 
-An `equivalent` alignment can also be proved. `npm run wm:prove -- --from … --to … --alignment … --hottlean <checkout>` (in the SDK repo) generates a Lean file for HoTTLean's `hott0` theory and compiles it. Per mapped concept, the file proves that the source record and the target record are equivalent types: there is a bi-invertible map between them, given an equivalence for each field's values. The proof is built from the `WorldModels.Equiv` blocks (identity, composition, pairing, swap, regrouping).
+An `equivalent` or `refines` alignment can also be proved. `npm run wm:prove -- --from … --to … --alignment … --hottlean <checkout>` (in the SDK repo) generates a Lean file for HoTTLean's `hott0` theory and compiles it. A record is a balanced binary Σ-tree of its fields, in spec order.
+
+- **Equivalent:** per mapped concept, the file proves that the source record and the target record are equivalent types: there is a bi-invertible map between them, given an equivalence for each field's values. It pairs the field equivalences (`WorldModels.Equiv`), then reorders the fields with one direct term whose proofs are reflexivity.
+- **Refines:** the detailed side's record splits into the part the other side sees, paired with the detail it drops (an equivalence, the `split` declaration, only when something is dropped). That part then embeds into the other side's record (`WMEmbed` in `WorldModels.Refine`: a map with a left inverse, so nothing the other side relies on is lost; the `refinement` declaration). A field takes an equivalence for its values, or an embedding where an enum's values do not cover the other side's. Either direction works: with `refines backward` the alignment's target is the detailed side.
 
 The record it writes (`cappz-world-model-proof/1`):
 - `state`: `proved`, `rejected` or `not-evaluated`;
 - the generated file and its SHA-256;
 - the HoTTLean commit and the WorldModels library's SHA-256;
-- the HoTTLean theory axioms used (none) and the Lean axioms.
+- per declaration, its kind (`equivalence`, `path`, `split` or `refinement`), the HoTTLean theory axioms it uses (none, except only `HoTT0.setUv₀₀` for a path) and the Lean axioms.
 
 Anyone can re-check it with `lake env lean <file>` in a checkout at that commit.
 
+With `--univalent`, the file also proves, per concept, that the two record types are **equal**: a path in the universe, built by set univalence from the equivalence (`WorldModels.Univalence`). It needs each field's value type to be a set, which it takes as hypotheses, and it lets anything stated about one side's records be carried to the other's (`wm_transport`). The path uses one HoTTLean theory axiom, `HoTT0.setUv₀₀`. That axiom is sound together with HoTTLean's other axioms in its set-univalent groupoid model, and refuted in its plain groupoid model. So the record names the axiom and the model, and the equivalence declarations still use none. This adds about 20 s to the 5-field example (41 s in all). A refinement has no `--univalent`: its records are not equal.
+
 - It needs a built HoTTLean checkout with `lake build WorldModels`, about 13 GB of disk and about 4 GB of memory per run.
-- A five-field record takes about 80 s on a desktop CPU.
+- On a desktop CPU: about 20 s for 5 fields, 70 s and 9 GB for 10, 190 s and 21 GB for 15. Larger records need more memory than a node usually has.
 - The proof covers structure only. Unit factors, enum maps and commitments are established by the check.
 - Lean exits 0 on `sorry`, so `rejected` is decided from the printed axioms, not from the exit code.
 
-Try it on [examples/](examples/): `supplier.json`, `procurement.json` and `alignment.json`, which check as `equivalent`.
+Try it on [examples/](examples/): `supplier.json`, `procurement.json` and `alignment.json` check as `equivalent`; `plant.json`, `dispatch.json` and `alignment-dispatch.json` check as `refines forward` (the dispatch view drops the plant's ramp rate and reliability, and has a `Curtailable` term no plant contract maps to).
 
 ## Rules
 

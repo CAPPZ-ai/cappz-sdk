@@ -5,6 +5,7 @@
  * traps: the same label with a different meaning, the same concept in different units, and a schema
  * that matches but whose meaning was never stated.
  */
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
   checkAlignment, checkLoop, compareRoutes, composeAlignments, conversionFactor, specProblems, specRef, suggestAlignment,
@@ -244,11 +245,13 @@ describe('the proof level (HoTTLean certificate source and Lean verdict)', () =>
     const report = await checkAlignment(from, to, al);
     expect(report.verdict).toBe('equivalent');
     const { source, declarations } = leanCertificateSource(from, to, al, report);
-    expect(declarations).toEqual([{ name: `wmcert_${report.alignmentSha256.slice(0, 16)}_0_GenerationCapacity`, from: 'GenerationCapacity', to: 'AvailableSupply', fields: 5 }]);
+    expect(declarations).toEqual([{ name: `wmcert_${report.alignmentSha256.slice(0, 16)}_0_GenerationCapacity`, from: 'GenerationCapacity', to: 'AvailableSupply', fields: 5, kind: 'equivalence' }]);
     expect(source).toMatch(/^import WorldModels\.Equiv\n/);
     expect(source).toContain(report.alignmentSha256);
     expect(source).toContain('C4 = GenerationCapacity.contract  ↦  D2 = AvailableSupply.obligation');
-    expect(source).toContain('WMEquiv (Σ (_ : C0), Σ (_ : C1), Σ (_ : C2), Σ (_ : C3), C4) (Σ (_ : D0), Σ (_ : D1), Σ (_ : D2), Σ (_ : D3), D4)');
+    // 16.20.0: records are balanced Σ-trees.
+    expect(source).toContain('WMEquiv (Σ (_ : Σ (_ : Σ (_ : C0), C1), C2), Σ (_ : C3), C4) (Σ (_ : Σ (_ : Σ (_ : D0), D1), D2), Σ (_ : D3), D4)');
+    expect(source).toContain('(wm_pair (wm_pair (wm_pair e0 e1) e2) (wm_pair e3 e4))');
     expect(source).not.toMatch(/sorry|axiom /);
     expect(source).toContain(`#print axioms HoTT0.${declarations[0].name}`);
   });
@@ -258,22 +261,94 @@ describe('the proof level (HoTTLean certificate source and Lean verdict)', () =>
     const from = supplier('max-available');
     const al = await align(from, procurement, [{ from: 'GenerationCapacity', to: 'AvailableSupply', fields: energyFields }]);
     const report = await checkAlignment(from, procurement, al);
-    expect(() => leanCertificateSource(from, procurement, al, report)).toThrow(/Only an equivalent alignment/);
+    expect(() => leanCertificateSource(from, procurement, al, report)).toThrow(/Only an equivalent or refining alignment/);
     expect(() => permutationTerm(['A', 'B'], [0, 0])).toThrow(/permutation/);
     expect(permutationTerm(['A', 'B', 'C'], [0, 1, 2])).toBe('(wm_id (Σ (_ : A), Σ (_ : B), C))');
     expect(permutationTerm(['A', 'B'], [1, 0])).toBe('(wm_swap A B)');
   });
 
+  // 16.20.0 — one direct reordering term between record shapes; proofs are reflexivity.
+  it('reorders fields with one direct term between balanced shapes', async () => {
+    const { reorderTerm, balancedShape, shapeType } = await import('@cappz/sdk/worldmodel');
+    expect(balancedShape([0, 1, 2, 3, 4])).toEqual([[[0, 1], 2], [3, 4]]);
+    expect(shapeType([[0, 1], 2], ['A', 'B', 'C'])).toBe('Σ (_ : Σ (_ : A), B), C');
+    expect(reorderTerm([0, 1], [0, 1], ['A', 'B'])).toBe('(wm_id (Σ (_ : A), B))');
+    const t = reorderTerm([[0, 1], 2], [2, [1, 0]], ['A', 'B', 'C']);
+    expect(t).toContain('fun (p : Σ (_ : Σ (_ : A), B), C) => (⟨p.2, ⟨p.1.2, p.1.1⟩⟩ : Σ (_ : C), Σ (_ : B), A)');
+    expect(t).toContain('fun (q : Σ (_ : C), Σ (_ : B), A) => (⟨⟨q.2.2, q.2.1⟩, q.1⟩ : Σ (_ : Σ (_ : A), B), C)');
+    expect(t).toContain('⟨fun _ => Identity.rfl₀, fun _ => Identity.rfl₀⟩');
+    expect(() => reorderTerm([0, 1], [0, 2], ['A', 'B', 'C'])).toThrow(/same field positions/);
+  });
+
+  // 16.20.0 — refinements: a split of the detailed record, and an embedding of what the other side sees.
+  it('generates a refinement certificate in either direction, with embeddings where enum values do not cover', async () => {
+    const { leanCertificateSource, readLeanRun } = await import('@cappz/sdk/worldmodel');
+    const dir = new URL('../../skills/aligning-agent-world-models/examples/', import.meta.url);
+    const read = (f: string) => JSON.parse(readFileSync(new URL(f, dir), 'utf8'));
+    const plant = read('plant.json') as WorldModelSpec, dispatch = read('dispatch.json') as WorldModelSpec, al = read('alignment-dispatch.json') as WorldModelAlignment;
+    const report = await checkAlignment(plant, dispatch, al);
+    expect([report.verdict, report.direction]).toEqual(['refines', 'forward']);
+    const { source, declarations, library } = leanCertificateSource(plant, dispatch, al, report);
+    expect(library).toBe('WorldModels.Refine');
+    expect(declarations.map((d) => d.kind)).toEqual(['split', 'refinement']);
+    expect(source).toContain('WMEquiv (Σ (_ : Σ (_ : Σ (_ : C0), C1), C2), Σ (_ : C3), C4) (Σ (_ : Σ (_ : Σ (_ : C0), C1), C3), Σ (_ : C2), C4)');
+    expect(source).toContain('(e0 : WMEquiv C0 D0) (e1 : WMEquiv C1 D2) (m3 : WMEmbed C3 D1) :');
+    expect(source).toContain('C2 = PlantOffer.rampRate  (detail the other side drops)');
+    expect(() => leanCertificateSource(plant, dispatch, al, report, { univalent: true })).toThrow(/univalent applies only to an equivalent/);
+
+    // The same pair the other way round: the detailed side is still the plant, now the alignment's target.
+    const back = { ...al, from: al.to, to: al.from, concepts: [{ from: 'DispatchOffer', to: 'PlantOffer', fields: [
+      { from: 'megawatts', to: 'capacity' }, { from: 'site', to: 'node' }, { from: 'terms', to: 'contract', values: { Unconditional: 'Firm', Conditional: 'Interruptible' } },
+    ] }] } as WorldModelAlignment;
+    const r2 = await checkAlignment(dispatch, plant, back);
+    expect([r2.verdict, r2.direction]).toEqual(['refines', 'backward']);
+    const b = leanCertificateSource(dispatch, plant, back, r2);
+    expect(b.source).toContain('C is the detailed side (example/energy-plant)');
+    expect(b.source).toContain('(e0 : WMEquiv C0 D0) (e1 : WMEquiv C1 D2) (m3 : WMEmbed C3 D1) :');
+
+    // A split or refinement may use no theory axiom.
+    const [split] = declarations;
+    const leanAx = `depends on axioms: [propext,\n Quot.sound]\n`;
+    const withUv = `HoTT0.${split.name} : SynthLean.CheckedDef ((SynthLean.Axioms.empty Lean.Name).snoc HoTT0.setUv₀₀.l HoTT0.setUv₀₀.name HoTT0.setUv₀₀.tp ⋯ ⋯)\n'HoTT0.${split.name}' ${leanAx}`;
+    expect(readLeanRun({ exitCode: 0, output: withUv }, [split])).toMatchObject({ state: 'rejected', because: expect.stringMatching(/uses HoTT0\.setUv₀₀/) });
+  });
+
   it('reads Lean output strictly: exit 0 is not enough', async () => {
     const { readLeanRun } = await import('@cappz/sdk/worldmodel');
-    const decl = [{ name: 'wmcert_x_0_C', from: 'C', to: 'D', fields: 2 }];
+    const decl = [{ name: 'wmcert_x_0_C', from: 'C', to: 'D', fields: 2, kind: 'equivalence' as const }];
     const ok = `HoTT0.wmcert_x_0_C : SynthLean.CheckedDef (SynthLean.Axioms.empty Lean.Name)\n'HoTT0.wmcert_x_0_C' depends on axioms: [propext,\n Classical.choice,\n Quot.sound,\n SynthLean.EqTp.inv_Id,\n SynthLean.EqTp.inv_pi,\n SynthLean.EqTp.inv_sigma]\n`;
     expect(readLeanRun({ exitCode: 0, output: ok }, decl)).toMatchObject({ state: 'proved', declarations: [{ theoryAxioms: [], leanAxioms: expect.arrayContaining(['propext', 'SynthLean.EqTp.inv_sigma']) }] });
     expect(readLeanRun({ exitCode: 0, output: ok.replace('Quot.sound', 'sorryAx') }, decl).state).toBe('rejected');
     expect(readLeanRun({ exitCode: 0, output: ok.replace('Quot.sound', 'HoTT0.myAxiom') }, decl)).toMatchObject({ state: 'rejected', because: expect.stringMatching(/HoTT0\.myAxiom/) });
     expect(readLeanRun({ exitCode: 1, output: `x.lean:3:0: error: Type mismatch\n${ok}` }, decl).state).toBe('rejected');
     expect(readLeanRun({ exitCode: 0, output: '' }, decl).state).toBe('not-evaluated');
-    const withTheory = ok.replace('(SynthLean.Axioms.empty Lean.Name)', '(HoTT0.setUv₀₀.snocAxioms)');
-    expect(readLeanRun({ exitCode: 0, output: withTheory }, decl).declarations[0].theoryAxioms).toEqual(['HoTT0.setUv₀₀.snocAxioms']);
+    // 16.20.0: an environment with an axiom added still mentions Axioms.empty; it must not read as none.
+    const withTheory = ok.replace('SynthLean.CheckedDef (SynthLean.Axioms.empty Lean.Name)', 'SynthLean.CheckedDef ((SynthLean.Axioms.empty Lean.Name).snoc HoTT0.setUv₀₀.l HoTT0.setUv₀₀.name HoTT0.setUv₀₀.tp ⋯ ⋯)');
+    expect(readLeanRun({ exitCode: 0, output: withTheory }, decl)).toMatchObject({ state: 'rejected', because: expect.stringMatching(/wmcert_x_0_C uses HoTT0\.setUv₀₀/), declarations: [{ theoryAxioms: ['HoTT0.setUv₀₀'] }] });
+  });
+
+  // 16.20.0 — the univalent level: a path per concept, allowed to use set univalence and nothing else.
+  it('generates a univalent certificate and accepts set univalence only for its paths', async () => {
+    const { leanCertificateSource, readLeanRun, theoryAxiomsOf } = await import('@cappz/sdk/worldmodel');
+    const { from, to, al } = await example();
+    const report = await checkAlignment(from, to, al);
+    const { source, declarations, library } = leanCertificateSource(from, to, al, report, { univalent: true });
+    expect(library).toBe('WorldModels.Univalence');
+    expect(source).toMatch(/^import WorldModels\.Univalence\n/);
+    expect(declarations.map((d) => d.kind)).toEqual(['equivalence', 'path']);
+    const [eq, path] = declarations;
+    expect(source).toContain(`Identity (Σ (_ : Σ (_ : Σ (_ : C0), C1), C2), Σ (_ : C3), C4) (Σ (_ : Σ (_ : Σ (_ : D0), D1), D2), Σ (_ : D3), D4) :=`);
+    expect(source).toContain(`wm_path (wm_isSet_prod (wm_isSet_prod (wm_isSet_prod hC0 hC1) hC2) (wm_isSet_prod hC3 hC4))`);
+    expect(source).toContain(`(${eq.name} e0 e1 e2 e3 e4)`);
+    // Lean's real output for this certificate (wrapped after the colon for the path).
+    const leanAx = `depends on axioms: [propext,\n Classical.choice,\n Quot.sound,\n SynthLean.EqTp.inv_Id,\n SynthLean.EqTp.inv_pi,\n SynthLean.EqTp.inv_sigma]\n`;
+    const out = `HoTT0.${eq.name} : SynthLean.CheckedDef (SynthLean.Axioms.empty Lean.Name)\n'HoTT0.${eq.name}' ${leanAx}HoTT0.${path.name} :\n  SynthLean.CheckedDef ((SynthLean.Axioms.empty Lean.Name).snoc HoTT0.setUv₀₀.l HoTT0.setUv₀₀.name HoTT0.setUv₀₀.tp ⋯ ⋯)\n'HoTT0.${path.name}' ${leanAx}`;
+    expect(readLeanRun({ exitCode: 0, output: out }, declarations)).toMatchObject({
+      state: 'proved', because: expect.stringMatching(/set univalence/),
+      declarations: [{ kind: 'equivalence', theoryAxioms: [] }, { kind: 'path', theoryAxioms: ['HoTT0.setUv₀₀'] }],
+    });
+    expect(theoryAxiomsOf('((SynthLean.Axioms.empty Lean.Name).snoc HoTT0.setUv₀₀.l HoTT0.setUv₀₀.name HoTT0.setUv₀₀.tp ⋯ ⋯).snoc HoTT0.funext₀₀.l HoTT0.funext₀₀.name x ⋯ ⋯)')).toEqual(['HoTT0.setUv₀₀', 'HoTT0.funext₀₀']);
+    expect(theoryAxiomsOf('(SynthLean.Axioms.empty Lean.Name)')).toEqual([]);
+    expect(theoryAxiomsOf('something unreadable')).toBeNull();
   });
 });

@@ -1,0 +1,50 @@
+{
+  "format": "cappz-world-model/1",
+  "id": "example/energy-dispatch",
+  "version": "1",
+  "vocabularies": {
+    "energy": "example/energy-anchor@1",
+    "grid": "example/grid-anchor@1"
+  },
+  "concepts": [
+    {
+      "id": "DispatchOffer",
+      "label": "Dispatch offer",
+      "commitments": [
+        "energy:offer/firm-capacity"
+      ],
+      "fields": [
+        {
+          "id": "site",
+          "type": "string",
+          "commitments": [
+            "grid:node/id"
+          ],
+          "required": true
+        },
+        {
+          "id": "terms",
+          "type": "enum",
+          "values": [
+            "Unconditional",
+            "Conditional",
+            "Curtailable"
+          ],
+          "commitments": [
+            "energy:obligation/kind"
+          ],
+          "required": true
+        },
+        {
+          "id": "megawatts",
+          "type": "number",
+          "unit": "MW",
+          "commitments": [
+            "energy:capacity/guaranteed"
+          ],
+          "required": true
+        }
+      ]
+    }
+  ]
+}

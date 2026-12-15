@@ -1,0 +1,38 @@
+{
+  "format": "cappz-world-model-alignment/1",
+  "from": {
+    "id": "example/energy-plant",
+    "version": "1",
+    "sha256": "6da024182b9bb12c245299f5519e095cf2ac6fd3d6cecd4c9a440b0f828fec4e"
+  },
+  "to": {
+    "id": "example/energy-dispatch",
+    "version": "1",
+    "sha256": "97079a8be6d83df9a6acd584014b4bb083e0bd65177bd278f47c4fa7ed6c451a"
+  },
+  "provenance": "hand-written example: the dispatch view keeps the node, obligation and capacity of a plant offer, and drops its ramp rate and reliability",
+  "concepts": [
+    {
+      "from": "PlantOffer",
+      "to": "DispatchOffer",
+      "fields": [
+        {
+          "from": "capacity",
+          "to": "megawatts"
+        },
+        {
+          "from": "node",
+          "to": "site"
+        },
+        {
+          "from": "contract",
+          "to": "terms",
+          "values": {
+            "Firm": "Unconditional",
+            "Interruptible": "Conditional"
+          }
+        }
+      ]
+    }
+  ]
+}
