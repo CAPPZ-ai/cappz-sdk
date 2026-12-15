@@ -1,0 +1,26 @@
+# 16.21.0 — the world-model prover service as a systemd user unit: starts at boot (with `loginctl enable-linger`),
+# restarts on failure. Install:
+#   mkdir -p ~/.config/systemd/user ~/.config/cappz-prover && cp cappz-prover.service ~/.config/systemd/user/
+#   printf 'CAPPZ_PROVER_TOKEN=%s\n' "$(openssl rand -hex 32)" > ~/.config/cappz-prover/env && chmod 600 ~/.config/cappz-prover/env
+#   systemctl --user daemon-reload && systemctl --user enable --now cappz-prover
+# Adjust the three paths below: the SDK checkout it runs from (a clone at a release commit, not a working tree),
+# the HoTTLean checkout (with `lake build WorldModels`), and Deno. Publish 127.0.0.1:8620 over HTTPS (a tunnel)
+# and give its address and the token to the edge node (CAPPZ_PROVER_URL, CAPPZ_PROVER_TOKEN).
+[Unit]
+Description=CAPPZ world-model prover (HoTTLean) on 127.0.0.1:8620
+After=network-online.target
+
+[Service]
+WorkingDirectory=%h/.cappz/prover/sdk
+EnvironmentFile=%h/.config/cappz-prover/env
+Environment=HOTTLEAN_DIR=%h/hottlean-smoke
+Environment=CAPPZ_PROVER_WORKDIR=%h/.cappz/prover/work
+Environment=PATH=%h/.elan/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=%h/.deno/bin/deno run --cached-only --config deno.json --allow-net=127.0.0.1 --allow-env --allow-run=lake,git --allow-read --allow-write=%h/.cappz/prover/work packages/cappz-edge-node/prover/main.ts
+Restart=always
+RestartSec=5
+# One proof at a time; the largest (15 fields) peaks near 21 GB.
+MemoryMax=28G
+
+[Install]
+WantedBy=default.target

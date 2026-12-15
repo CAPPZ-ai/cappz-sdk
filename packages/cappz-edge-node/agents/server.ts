@@ -29,6 +29,9 @@
  *   /agents/align      World-model alignment check (16.19.0, align.ts): two agents' world-model specs and an alignment
  *                      checked with the SDK's deterministic check (src/lib/worldModel); the report signed by the node.
  *                      The specs are checked when the job opens and never kept. Pay on completion.
+ *   /agents/prove      World-model alignment proof (16.21.0, prove.ts): the alignment proved in Lean against HoTTLean by a
+ *                      keyless prover service (prover/server.ts, CAPPZ_PROVER_URL + CAPPZ_PROVER_TOKEN; off without
+ *                      them); the proof record and Lean file signed by the node. Paid before the work starts.
  *
  *   /agents/wakeup     Scheduled wake-up (16.9.0, wakeup.ts): calls the buyer's HTTPS endpoint at chosen times (once or every
  *                      N minutes, up to 1000 calls in CAPPZ_WAKEUP_MAX_DAYS) with a node-signed record; retries; pay first.
@@ -125,6 +128,7 @@ import { createSealedStore } from './sealedServer.ts';
 import { sealedInputProblem } from './sealed.ts';
 import { createXmlValidate } from './xmlValidate.ts';
 import { createAlign } from './align.ts';
+import { createProve } from './prove.ts';
 import { createDeadman, deadmanInputProblem } from './deadmanServer.ts';
 import { createWakeup } from './wakeup.ts';
 import { createSnapshot } from './snapshot.ts';
@@ -170,6 +174,10 @@ const SEALED_SETTINGS = {
 const XML_VALIDATE_PRICE = Number(env('CAPPZ_XML_VALIDATE_PRICE_XRP', '0.05'));
 // 16.19.0 — world-model alignment check (align.ts): no setting needed beyond its price.
 const ALIGN_PRICE = Number(env('CAPPZ_ALIGN_PRICE_XRP', '0.05'));
+// 16.21.0 — world-model alignment proof (prove.ts): off unless a prover service is named (prover/server.ts on a Linux host).
+const PROVE_PRICE = Number(env('CAPPZ_PROVE_PRICE_XRP', '0.5'));
+const PROVER_URL = env('CAPPZ_PROVER_URL', '')!.replace(/\/+$/, '');
+const PROVER_TOKEN = env('CAPPZ_PROVER_TOKEN', '')!;
 // 16.9.0: wakeup, snapshot, monitor, and the free testnet trial (never on mainnet; off unless CAPPZ_TRIAL_UNTIL is set).
 const WAKEUP_PRICE = Number(env('CAPPZ_WAKEUP_PRICE_XRP', '0.01'));
 const WAKEUP_MAX_DAYS = Number(env('CAPPZ_WAKEUP_MAX_DAYS', '30'));
@@ -794,6 +802,14 @@ const align = await createAlign({
   network: NETWORK, payTo: PAY_TO, pow: POW, publicBase: PUBLIC_BASE, nodeKeyHex: key.publicKeyHex,
   jobDir: `${DATA}/align`, price: ALIGN_PRICE, fileJobStore, signed, evidenceFor, verifyHow: VERIFY_HOW, json,
 });
+// ─── Agent 8c: world-model alignment proof (prove.ts; paid before the work; Lean runs on the prover service) ─
+const prove = PROVER_URL && PROVER_TOKEN ? await createProve({
+  network: NETWORK, payTo: PAY_TO, pow: POW, publicBase: PUBLIC_BASE, nodeKeyHex: key.publicKeyHex,
+  jobDir: `${DATA}/prove`, price: PROVE_PRICE, proverUrl: PROVER_URL, proverToken: PROVER_TOKEN,
+  fileJobStore, signed, evidenceFor, verifyHow: VERIFY_HOW, json,
+}) : null;
+if (prove) setInterval(() => { prove.tick().catch((e) => console.warn('[agents] prove tick:', (e as Error).message)); }, 15_000);
+else console.log('[agents] prove is off: set CAPPZ_PROVER_URL and CAPPZ_PROVER_TOKEN to sell world-model proofs.');
 // ─── Agent 9: dead-man switch (deadmanServer.ts; pay per 30 days; check-ins are the owner's own XRPL transactions) ─
 const deadman = DEADMAN_SECRET ? await createDeadman({
   network: NETWORK, payTo: PAY_TO, pow: POW, publicBase: PUBLIC_BASE, nodeKeyHex: key.publicKeyHex, dataDir: `${DATA}/deadman`,
@@ -884,6 +900,8 @@ const AGENTS: Record<string, { agent: PaidAgent; howToUse: string; validate: (in
   } } : {}),
   // POST /jobs is answered by align.route (the check happens there, before any job exists).
   align: { agent: align.agent, howToUse: align.howToUse, validate: align.validate },
+  // POST /jobs is answered by prove.route (the check and the prover's health come first, before any job exists).
+  ...(prove ? { prove: { agent: prove.agent, howToUse: prove.howToUse, validate: prove.validate } } : {}),
   wakeup: { agent: wakeup.agent, howToUse: wakeup.howToUse, validate: wakeup.validate },
   snapshot: { agent: snapshot.agent, howToUse: snapshot.howToUse, validate: snapshot.validate },
   monitor: { agent: monitor.agent, howToUse: monitor.howToUse, validate: monitor.validate },
@@ -904,7 +922,7 @@ const VARS = docVars({
   timestampPrice: TIMESTAMP_PRICE, webhookPrice: WEBHOOK_PRICE, webhookDays: WEBHOOK_DAYS,
   drawPrice: DRAW_PRICE, drawMaxDays: DRAW_MAX_DAYS, drawMinLeadSeconds: DRAW_MIN_LEAD_MS / 1000,
   vaultCheckPrice: VAULT_CHECK_PRICE, vaultGuardPrice: VAULT_GUARD_PRICE, vaultGuardDays: VAULT_GUARD_DAYS,
-  keyExposurePrice: KEY_EXPOSURE_PRICE, xmlValidatePrice: XML_VALIDATE_PRICE, alignPrice: ALIGN_PRICE,
+  keyExposurePrice: KEY_EXPOSURE_PRICE, xmlValidatePrice: XML_VALIDATE_PRICE, alignPrice: ALIGN_PRICE, provePrice: PROVE_PRICE,
   wakeupPrice: WAKEUP_PRICE, wakeupMaxDays: WAKEUP_MAX_DAYS, snapshotPrice: SNAPSHOT_PRICE, monitorPricePerDay: MONITOR_PRICE,
   outflowGuardPricePerLeg: OUTFLOW_PRICES.guardPerLeg, outflowGuardDays: OUTFLOW_DAYS, outflowWatchPricePerLegDay: OUTFLOW_PRICES.watchPerLegDay, delegationExposurePrice: OUTFLOW_PRICES.exposure, outflowLedgers: outflow.offeredLedgers,
   trialUntil: NETWORK === 'mainnet' ? '' : TRIAL_UNTIL ?? '', deadmanPrice: DEADMAN_PRICES.year, deadmanMonthPrice: DEADMAN_PRICES.month,
@@ -1010,6 +1028,10 @@ function openapi(): unknown {
       } : {}),
       ...agentPaths('align', { type: 'object', required: ['from', 'to', 'alignment'], properties: { from: { type: 'object', description: 'Your world-model spec (cappz-world-model/1).' }, to: { type: 'object', description: 'The other agent\'s world-model spec (cappz-world-model/1).' }, alignment: { type: 'object', description: 'The alignment between them (cappz-world-model-alignment/1); get a free proposal with cappz-market align.' }, scope: { type: 'array', items: { type: 'string' }, maxItems: 200, description: 'Concept ids of "from" this interaction uses (default: every mapped concept).' } }, description: 'At most 512 KB in all. Checked when the job opens and never stored; 422 with the free report when it cannot be checked (malformed, another spec version, unknown scope), 413 when too large.' }),
       '/align/formats': { get: { summary: 'The formats, check version and limits this node uses (free)', responses: { 200: { description: '{ spec, alignment, report, checker, maxBytes, maxScope, docs }' } } } },
+      ...(prove ? {
+        ...agentPaths('prove', { type: 'object', required: ['from', 'to', 'alignment'], properties: { from: { type: 'object', description: 'Your world-model spec (cappz-world-model/1).' }, to: { type: 'object', description: 'The other agent\'s world-model spec (cappz-world-model/1).' }, alignment: { type: 'object', description: 'An alignment the free check finds equivalent or refines (cappz-world-model-alignment/1).' }, univalent: { type: 'boolean', description: 'Also prove the record types equal by set univalence (equivalent alignments only).' } }, description: `At most 512 KB and ${15} fields per concept. 422 when it cannot be proved, 503 when the prover is not answering or busy; nothing is due then. Paid before the work starts.` }),
+        '/prove/jobs/{jobId}/inputs': { post: { summary: 'Send the same specs again when the node lost them after payment (accepted only when their SHA-256 match the job)', responses: { 200: { description: '{ ok, next }' }, 422: { description: 'Not this job\'s specs' } } } },
+      } : {}),
       ...(GUARD_SECRET ? {
         ...agentPaths('vault-guard', {
           type: 'object', required: ['account', 'policy'],
@@ -1065,7 +1087,7 @@ function openapi(): unknown {
   };
 }
 
-const ROUTE = /^\/agents\/(timestamp|webhook|draw|vault-check|vault-guard|key-exposure|sealed-store|xml-validate|align|deadman|wakeup|snapshot|monitor|outflow-guard|outflow-watch|delegation-exposure)(\/agent|\/health|\/jobs|\/jobs\/(job-[0-9a-f]{16})(\/payments|\/retry|\/stages\/(\d+)\/result)?|\/hooks\/(job-[0-9a-f]{16}))?\/?$/;
+const ROUTE = /^\/agents\/(timestamp|webhook|draw|vault-check|vault-guard|key-exposure|sealed-store|xml-validate|align|prove|deadman|wakeup|snapshot|monitor|outflow-guard|outflow-watch|delegation-exposure)(\/agent|\/health|\/jobs|\/jobs\/(job-[0-9a-f]{16})(\/payments|\/retry|\/stages\/(\d+)\/result)?|\/hooks\/(job-[0-9a-f]{16}))?\/?$/;
 
 async function handle(req: Request): Promise<Response> {
   if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS });
@@ -1126,6 +1148,10 @@ async function handle(req: Request): Promise<Response> {
     if (xr) return xr;
   }
   if (url.pathname.startsWith('/agents/align/')) { const r = await align.route(req, url); if (r) return r; }
+  if (url.pathname === '/agents/prove' || url.pathname.startsWith('/agents/prove/')) {
+    if (!prove) return json(503, { error: 'World-model proofs are off on this node: no prover service is set. The other agents run as usual; the free check is cappz-market align.', docs: docsFor() });
+    const r = await prove.route(req, url); if (r) return r;
+  }
   if (url.pathname.startsWith('/agents/outflow-')) { const r = await outflow.route(req, url); if (r) return r; }
   for (const [prefix, a] of [['/agents/wakeup/', wakeup], ['/agents/snapshot/', snapshot], ['/agents/monitor/', monitor]] as const) {
     if (url.pathname.startsWith(prefix)) { const r = await a.route(req, url); if (r) return r; }

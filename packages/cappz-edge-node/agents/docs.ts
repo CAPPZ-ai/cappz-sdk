@@ -33,6 +33,8 @@ export interface DocSettings {
   xmlValidatePrice?: number;
   /** World-model alignment check (16.19.0); default 0.05 XRP. */
   alignPrice?: number;
+  /** World-model alignment proof (16.21.0); default 0.5 XRP. */
+  provePrice?: number;
   /** Dead-man switch (16.7.0); default 1 XRP per 30 days. */
   deadmanPrice?: number;
   deadmanMonthPrice?: number;
@@ -77,6 +79,7 @@ export const DOC_FILES: Readonly<Record<string, { file: string; type: string }>>
   '/sealed-store/SKILL.md': { file: 'sealed-store.SKILL.md', type: 'text/markdown; charset=utf-8' },
   '/xml-validate/SKILL.md': { file: 'xml-validate.SKILL.md', type: 'text/markdown; charset=utf-8' },
   '/align/SKILL.md': { file: 'align.SKILL.md', type: 'text/markdown; charset=utf-8' },
+  '/prove/SKILL.md': { file: 'prove.SKILL.md', type: 'text/markdown; charset=utf-8' },
   '/deadman/SKILL.md': { file: 'deadman.SKILL.md', type: 'text/markdown; charset=utf-8' },
   '/wakeup/SKILL.md': { file: 'wakeup.SKILL.md', type: 'text/markdown; charset=utf-8' },
   '/snapshot/SKILL.md': { file: 'snapshot.SKILL.md', type: 'text/markdown; charset=utf-8' },
@@ -101,7 +104,7 @@ export function docVars(s: DocSettings): Record<string, string> {
     DRAW_PRICE: round(s.drawPrice ?? 0.1), DRAW_MAX_DAYS: String(s.drawMaxDays ?? 30),
     DRAW_LEAD: String(Math.round((s.drawMinLeadSeconds ?? 120) / 60 * 10) / 10),
     VC_PRICE: round(s.vaultCheckPrice ?? 1), VG_PRICE: round(s.vaultGuardPrice ?? 10), VG_DAYS: String(s.vaultGuardDays ?? 30),
-    KE_PRICE: round(s.keyExposurePrice ?? 1), XV_PRICE: round(s.xmlValidatePrice ?? 0.05), AL_PRICE: round(s.alignPrice ?? 0.05), DM_PRICE: round(s.deadmanPrice ?? 1), DM_MONTH_PRICE: round(s.deadmanMonthPrice ?? 0.25),
+    KE_PRICE: round(s.keyExposurePrice ?? 1), XV_PRICE: round(s.xmlValidatePrice ?? 0.05), AL_PRICE: round(s.alignPrice ?? 0.05), PV_PRICE: round(s.provePrice ?? 0.5), DM_PRICE: round(s.deadmanPrice ?? 1), DM_MONTH_PRICE: round(s.deadmanMonthPrice ?? 0.25),
     SS_PRICE: round(s.sealedPricePerGb ?? 0.025), SS_DAYS: String(s.sealedDays ?? 30), SS_GRACE: String(s.sealedGraceDays ?? 7),
     WU_PRICE: round(s.wakeupPrice ?? 0.01), WU_MAX_DAYS: String(s.wakeupMaxDays ?? 30), SN_PRICE: round(s.snapshotPrice ?? 0.05), MO_PRICE: round(s.monitorPricePerDay ?? 0.05),
     TRIAL: s.trialUntil ? `Free trial (testnet, no wallet, until ${s.trialUntil.slice(0, 10)}): POST the input to the agent's /try (one wake-up within 10 minutes, one page up to 1 MB, or a 30-minute monitor), marked trial, deleted after 24 hours.` : (s.network === 'mainnet' && s.peerBase ? 'A free trial may run on the testnet instance: see its SKILL.md.' : 'No free trial on this instance.'),
