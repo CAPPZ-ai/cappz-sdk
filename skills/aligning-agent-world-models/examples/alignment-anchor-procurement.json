@@ -1,0 +1,46 @@
+{
+  "format": "cappz-world-model-alignment/1",
+  "from": {
+    "id": "example/energy-anchor-offer",
+    "version": "1",
+    "sha256": "2d56cf318549fe522e326a72847f9bf78d96e67d37b9529a9a06051846cb854a"
+  },
+  "to": {
+    "id": "example/energy-procurement",
+    "version": "3",
+    "sha256": "c5276814ebd8f3ebf307822b57b7ac2b7885d68aeb979958552539e2f9c03d98"
+  },
+  "provenance": "hand-written example: the shared anchor onto procurement",
+  "concepts": [
+    {
+      "from": "Offer",
+      "to": "AvailableSupply",
+      "fields": [
+        {
+          "from": "power",
+          "to": "quantity"
+        },
+        {
+          "from": "window",
+          "to": "period"
+        },
+        {
+          "from": "probability",
+          "to": "confidence"
+        },
+        {
+          "from": "node",
+          "to": "location"
+        },
+        {
+          "from": "obligation",
+          "to": "obligation",
+          "values": {
+            "firm": "Unconditional",
+            "conditional": "Conditional"
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,46 @@
+{
+  "format": "cappz-world-model-alignment/1",
+  "from": {
+    "id": "example/energy-supplier",
+    "version": "1",
+    "sha256": "28b242fc5c8ce124d70164bb847ba0be62d2551d676abe50c91ff87df4cd1125"
+  },
+  "to": {
+    "id": "example/energy-anchor-offer",
+    "version": "1",
+    "sha256": "2d56cf318549fe522e326a72847f9bf78d96e67d37b9529a9a06051846cb854a"
+  },
+  "provenance": "hand-written example: supplier onto the shared anchor",
+  "concepts": [
+    {
+      "from": "GenerationCapacity",
+      "to": "Offer",
+      "fields": [
+        {
+          "from": "value",
+          "to": "power"
+        },
+        {
+          "from": "interval",
+          "to": "window"
+        },
+        {
+          "from": "reliability",
+          "to": "probability"
+        },
+        {
+          "from": "node",
+          "to": "node"
+        },
+        {
+          "from": "contract",
+          "to": "obligation",
+          "values": {
+            "Firm": "firm",
+            "Interruptible": "conditional"
+          }
+        }
+      ]
+    }
+  ]
+}

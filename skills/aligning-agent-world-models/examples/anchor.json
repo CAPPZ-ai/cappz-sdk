@@ -1,0 +1,76 @@
+{
+  "format": "cappz-world-model/1",
+  "id": "example/energy-anchor-offer",
+  "version": "1",
+  "vocabularies": {
+    "energy": "example/energy-anchor@1",
+    "grid": "example/grid-anchor@1"
+  },
+  "concepts": [
+    {
+      "id": "Offer",
+      "label": "Firm capacity offer (shared anchor)",
+      "commitments": [
+        "energy:offer/firm-capacity"
+      ],
+      "fields": [
+        {
+          "id": "power",
+          "type": "number",
+          "unit": "W",
+          "commitments": [
+            "energy:capacity/guaranteed"
+          ],
+          "required": true
+        },
+        {
+          "id": "window",
+          "type": "interval",
+          "unit": "s",
+          "commitments": [
+            "energy:delivery/period"
+          ],
+          "required": true
+        },
+        {
+          "id": "probability",
+          "type": "number",
+          "unit": "1",
+          "commitments": [
+            "energy:probability/delivery"
+          ],
+          "required": true
+        },
+        {
+          "id": "node",
+          "type": "string",
+          "commitments": [
+            "grid:node/id"
+          ],
+          "required": true
+        },
+        {
+          "id": "obligation",
+          "type": "enum",
+          "values": [
+            "firm",
+            "conditional"
+          ],
+          "commitments": [
+            "energy:obligation/kind"
+          ],
+          "required": true
+        }
+      ]
+    }
+  ],
+  "constraints": [
+    {
+      "id": "min",
+      "concept": "Offer",
+      "field": "power",
+      "op": ">=",
+      "value": 1000000
+    }
+  ]
+}

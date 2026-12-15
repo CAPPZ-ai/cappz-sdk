@@ -5,6 +5,10 @@
  *
  *   npm run wm:prove -- --from mine.json --to theirs.json --alignment alignment.json \
  *     [--univalent] [--hottlean ~/hottlean] [--out ./proofs] [--timeout 600]
+ *   npm run wm:prove -- --from a.json --to c.json --alignment a-c.json --via b.json --first a-b.json --second b-c.json
+ *
+ * With --via (16.21.0): route coherence — the route A→B→C and the direct A→C agree on every record, given that
+ * they agree on every field value. All three alignments must check equivalent. Written as <sha>.route-<b>.lean.
  *
  * --univalent also proves, per concept, that the two record types are equal (a path, by set univalence),
  * given that every field's value type is a set. It uses the theory axiom HoTT0.setUv₀₀ (sound in HoTTLean's
@@ -19,7 +23,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { resolve, join } from 'node:path';
 import { homedir } from 'node:os';
 import type { WorldModelAlignment, WorldModelSpec } from '../src/lib/worldModel/index';
-import { proveAlignment } from '../src/lib/worldModel/prover';
+import { proveAlignment, proveRouteCoherence } from '../src/lib/worldModel/prover';
 
 function arg(name: string, fallback?: string): string | undefined {
   const i = process.argv.indexOf(`--${name}`);
@@ -34,12 +38,16 @@ async function main() {
   const to = await readJson<WorldModelSpec>(need('to'));
   const al = await readJson<WorldModelAlignment>(need('alignment'));
   const out = expand(arg('out', './wm-proofs')!);
-  const r = await proveAlignment(from, to, al, {
+  const opts = {
     univalent: process.argv.includes('--univalent'),
     hottleanDir: expand(arg('hottlean', process.env.HOTTLEAN_DIR ?? '~/hottlean-smoke')!),
     workDir: out,
     timeoutMs: Number(arg('timeout', '600')) * 1000,
-  });
+  };
+  const via = arg('via');
+  const r = via
+    ? await proveRouteCoherence({ a: from, b: await readJson<WorldModelSpec>(via), c: to, ab: await readJson<WorldModelAlignment>(need('first')), bc: await readJson<WorldModelAlignment>(need('second')), ac: al }, opts)
+    : await proveAlignment(from, to, al, opts);
   if (r.state === 'not-evaluated' && !('record' in r)) {
     console.log(JSON.stringify({ state: 'not-evaluated', because: r.because, report: r.report }, null, 2));
     process.exit(1);

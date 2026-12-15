@@ -30,13 +30,13 @@ export const LEAN_LIBRARY_MODULE = 'WorldModels.Equiv';
 export const LEAN_UNIVALENCE_MODULE = 'WorldModels.Univalence';
 /** 16.20.0 — the library a refinement certificate imports (adds WMEmbed over WorldModels.Equiv). */
 export const LEAN_REFINEMENT_MODULE = 'WorldModels.Refine';
-export type LeanDeclarationKind = 'equivalence' | 'path' | 'split' | 'refinement';
+export type LeanDeclarationKind = 'equivalence' | 'path' | 'split' | 'refinement' | 'coherence';
 /**
  * HoTTLean theory axioms a declaration may use, by kind. Equivalences, splits and refinements use none, so
  * they hold in every model of the theory. A path uses set univalence (`HoTT0.setUv₀₀`): sound with HoTT0's
  * other axioms in GroupoidModel.SetModel.uHomSeq (setModelHott₀Interp_wf_all), refuted in GroupoidModel.uHomSeq.
  */
-export const ALLOWED_THEORY_AXIOMS: Readonly<Record<LeanDeclarationKind, readonly string[]>> = { equivalence: [], path: ['HoTT0.setUv₀₀'], split: [], refinement: [] };
+export const ALLOWED_THEORY_AXIOMS: Readonly<Record<LeanDeclarationKind, readonly string[]>> = { equivalence: [], path: ['HoTT0.setUv₀₀'], split: [], refinement: [], coherence: [] };
 /** Lean axioms a certificate may depend on: Lean's three, and HoTTLean's permitted syntax lemmas. */
 export const ALLOWED_LEAN_AXIOMS = ['propext', 'Classical.choice', 'Quot.sound', 'SynthLean.EqTp.inv_Id', 'SynthLean.EqTp.inv_pi', 'SynthLean.EqTp.inv_sigma'] as const;
 
@@ -75,15 +75,15 @@ export function balancedShape(xs: number[]): RecordShape {
   const h = Math.ceil(xs.length / 2);
   return [balancedShape(xs.slice(0, h)), balancedShape(xs.slice(h))];
 }
-const leaves = (s: RecordShape): number[] => (typeof s === 'number' ? [s] : [...leaves(s[0]), ...leaves(s[1])]);
-const mapShape = (s: RecordShape, f: (i: number) => number): RecordShape => (typeof s === 'number' ? f(s) : [mapShape(s[0], f), mapShape(s[1], f)]);
+export const shapeLeaves = (s: RecordShape): number[] => (typeof s === 'number' ? [s] : [...shapeLeaves(s[0]), ...shapeLeaves(s[1])]);
+export const mapShape = (s: RecordShape, f: (i: number) => number): RecordShape => (typeof s === 'number' ? f(s) : [mapShape(s[0], f), mapShape(s[1], f)]);
 const sameShape = (a: RecordShape, b: RecordShape): boolean => (typeof a === 'number' || typeof b === 'number' ? a === b : sameShape(a[0], b[0]) && sameShape(a[1], b[1]));
 /** The Σ type of a shape, with `types[i]` at position i. */
 export function shapeType(s: RecordShape, types: string[]): string {
   return typeof s === 'number' ? types[s] : `Σ (_ : ${shapeType(s[0], types)}), ${shapeType(s[1], types)}`;
 }
 /** Projection of each position from a variable of the shape's type. */
-function projections(s: RecordShape, v: string, out = new Map<number, string>()): Map<number, string> {
+export function projections(s: RecordShape, v: string, out = new Map<number, string>()): Map<number, string> {
   if (typeof s === 'number') out.set(s, v);
   else { projections(s[0], `${v}.1`, out); projections(s[1], `${v}.2`, out); }
   return out;
@@ -92,7 +92,7 @@ function tuple(s: RecordShape, leaf: (i: number) => string): string {
   return typeof s === 'number' ? leaf(s) : `⟨${tuple(s[0], leaf)}, ${tuple(s[1], leaf)}⟩`;
 }
 /** `op` applied up the shape: leaves by `leaf`, nodes by `(op left right)`. */
-function fold(s: RecordShape, leaf: (i: number) => string, op: string): string {
+export function fold(s: RecordShape, leaf: (i: number) => string, op: string): string {
   return typeof s === 'number' ? leaf(s) : `(${op} ${fold(s[0], leaf, op)} ${fold(s[1], leaf, op)})`;
 }
 
@@ -101,7 +101,7 @@ function fold(s: RecordShape, leaf: (i: number) => string, op: string): string {
  * built from projections, both proofs reflexivity (Σ-η). The identity when the shapes are the same.
  */
 export function reorderTerm(src: RecordShape, dst: RecordShape, types: string[]): string {
-  const a = leaves(src), b = leaves(dst);
+  const a = shapeLeaves(src), b = shapeLeaves(dst);
   if (a.length !== b.length || new Set(a).size !== a.length || [...a].sort((x, y) => x - y).join() !== [...b].sort((x, y) => x - y).join()) throw new Error('Both shapes must hold the same field positions, once each.');
   const A = shapeType(src, types), B = shapeType(dst, types);
   if (sameShape(src, dst)) return `(wm_id (${A}))`;
@@ -315,6 +315,7 @@ export function readLeanRun(run: LeanRunOutput, declarations: LeanCertificateSou
     has('equivalence') ? 'every record equivalence' : '',
     has('split') ? 'every split of the detailed record' : '',
     has('refinement') ? 'every refinement (an embedding with a left inverse)' : '',
+    has('coherence') ? 'every route-coherence theorem' : '',
   ].filter(Boolean);
   return {
     state: 'proved',

@@ -352,3 +352,34 @@ describe('the proof level (HoTTLean certificate source and Lean verdict)', () =>
     expect(theoryAxiomsOf('something unreadable')).toBeNull();
   });
 });
+
+
+// 16.21.0 — route coherence at the proof level: through an anchor and directly, every record lands on the same record.
+describe('route coherence certificate', () => {
+  const dir = new URL('../../skills/aligning-agent-world-models/examples/', import.meta.url);
+  const read = (f: string) => JSON.parse(readFileSync(new URL(f, dir), 'utf8'));
+  const inputs = () => ({ a: read('supplier.json'), b: read('anchor.json'), c: read('procurement.json'), ab: read('alignment-supplier-anchor.json'), bc: read('alignment-anchor-procurement.json'), ac: read('alignment.json') });
+
+  it('states, per concept, that both routes agree on every record given per-field agreement', async () => {
+    const { leanCoherenceSource } = await import('../lib/worldModel/leanCoherence');
+    const x = inputs();
+    const reports = { ab: await checkAlignment(x.a, x.b, x.ab), bc: await checkAlignment(x.b, x.c, x.bc), ac: await checkAlignment(x.a, x.c, x.ac) };
+    const { source, declarations } = leanCoherenceSource({ ...x, reports });
+    expect(declarations.map((d) => d.kind)).toEqual(['equivalence', 'equivalence', 'equivalence', 'coherence']);
+    expect(source).toContain('(h4 : (x : A4) → Identity (f4.1 (e4.1 x)) (d4.1 x))');
+    expect(source).toMatch(/\(r : Σ \(_ : Σ \(_ : Σ \(_ : A0\), A1\), A2\), Σ \(_ : A3\), A4\) → Identity \(\(wm_comp \(wmcert_ab_/);
+    expect(source).toContain('A0 = GenerationCapacity.value  ↦  B0 = Offer.power  ↦  C1 = AvailableSupply.quantity');
+    // A route that is not equivalent is not proved.
+    expect(() => leanCoherenceSource({ ...x, reports: { ...reports, ab: { ...reports.ab, verdict: 'partial' } } })).toThrow(/equivalent alignments/);
+    // Alignments that do not meet at the same B are refused.
+    expect(() => leanCoherenceSource({ ...x, bc: { ...x.bc, from: { ...x.bc.from, sha256: '0'.repeat(64) } }, reports: { ...reports, bc: { ...reports.bc, from: { ...reports.bc.from, sha256: '0'.repeat(64) } } } })).toThrow(/do not chain/);
+  });
+
+  it('refuses before Lean when the deterministic route check finds an obstruction', async () => {
+    const { proveRouteCoherence } = await import('../lib/worldModel/prover');
+    const x = inputs();
+    const swapped = await align(x.a, x.c, [{ ...x.ac.concepts[0], fields: x.ac.concepts[0].fields.map((f: { from: string }) => (f.from === 'contract' ? { ...f, values: { Firm: 'Conditional', Interruptible: 'Unconditional' } } : f)) }]);
+    const r = await proveRouteCoherence({ ...x, ac: swapped }, { hottleanDir: '/nowhere', workDir: '/tmp/cappz-route-test' });
+    expect(r).toMatchObject({ state: 'not-evaluated', because: expect.stringMatching(/obstruction.*never proved/) });
+  });
+});
