@@ -1,0 +1,76 @@
+{
+  "format": "cappz-world-model/1",
+  "id": "example/energy-procurement",
+  "version": "3",
+  "vocabularies": {
+    "energy": "example/energy-anchor@1",
+    "grid": "example/grid-anchor@1"
+  },
+  "concepts": [
+    {
+      "id": "AvailableSupply",
+      "label": "Available supply",
+      "commitments": [
+        "energy:offer/firm-capacity"
+      ],
+      "fields": [
+        {
+          "id": "location",
+          "type": "string",
+          "commitments": [
+            "grid:node/id"
+          ],
+          "required": true
+        },
+        {
+          "id": "quantity",
+          "type": "number",
+          "unit": "kW",
+          "commitments": [
+            "energy:capacity/guaranteed"
+          ],
+          "required": true
+        },
+        {
+          "id": "obligation",
+          "type": "enum",
+          "values": [
+            "Unconditional",
+            "Conditional"
+          ],
+          "commitments": [
+            "energy:obligation/kind"
+          ],
+          "required": true
+        },
+        {
+          "id": "period",
+          "type": "interval",
+          "unit": "min",
+          "commitments": [
+            "energy:delivery/period"
+          ],
+          "required": true
+        },
+        {
+          "id": "confidence",
+          "type": "number",
+          "unit": "%",
+          "commitments": [
+            "energy:probability/delivery"
+          ],
+          "required": true
+        }
+      ]
+    }
+  ],
+  "constraints": [
+    {
+      "id": "atLeast",
+      "concept": "AvailableSupply",
+      "field": "quantity",
+      "op": ">=",
+      "value": 1000
+    }
+  ]
+}

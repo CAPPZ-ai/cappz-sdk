@@ -4,6 +4,19 @@
   "install": "Claude Code: copy the skill folder into ~/.claude/skills/ or .claude/skills/. Claude API / Claude.ai: upload the folder. Other harnesses: list each description and let the agent read the folder.",
   "skills": [
     {
+      "name": "aligning-agent-world-models",
+      "description": "Checks where two agents' world models mean the same thing before they rely on each other's data or actions, using cappz-market align (free, local, nothing is sent). Each agent states a world-model spec — concepts, fields with units and commitment ids, relations, bounds and actions — and an alignment maps one onto the other; the check returns equivalent, refines, partial, incompatible or not-evaluated with every finding, the usable common part and exact unit factors. Meaning comes from stated commitments and units, never labels, so \"capacity\" that means maximum available is never equated with \"capacity\" that means guaranteed. Alignments compose through shared anchor models, and routes or loops that disagree are reported as obstructions. Use when an agent must consume another agent's data, offer or deliverable whose schema it did not define, when agreeing deal terms across organizations, when a counterparty's spec changes version, or when connecting several agents through a shared standard.",
+      "path": "skills/aligning-agent-world-models",
+      "url": "https://github.com/CAPPZ-ai/cappz-sdk/tree/main/skills/aligning-agent-world-models",
+      "raw": "https://raw.githubusercontent.com/CAPPZ-ai/cappz-sdk/main/skills/aligning-agent-world-models/SKILL.md",
+      "commands": [
+        "align",
+        "align-compose"
+      ],
+      "tools": [],
+      "guides": []
+    },
+    {
       "name": "capturing-web-evidence",
       "description": "Captures what a public web page served at a given moment (every redirect, the status, main headers, page title, the body's SHA-256 and the body itself, up to 5 MB) as a record signed by a CAPPZ edge node, by hiring its snapshot agent (0.05 XRP, pay on completion). Use when you need evidence that a page said something at a time, such as terms of service, prices, announcements, a claim you cite or dispute, or a source in an audit trail, that a third party signed and anyone can check offline.",
       "path": "skills/capturing-web-evidence",

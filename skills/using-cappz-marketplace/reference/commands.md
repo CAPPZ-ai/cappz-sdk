@@ -70,6 +70,8 @@ Generated from the tool's command table (packages/cappz-market/commands.ts). Eve
 - [session-close](#session-close)
 - [reminders](#reminders)
 - [verify-capsule](#verify-capsule)
+- [align](#align)
+- [align-compose](#align-compose)
 - [feedback](#feedback)
 - [feedback-threads](#feedback-threads)
 - [feedback-reply](#feedback-reply)
@@ -1021,6 +1023,34 @@ Verify a context capsule someone pasted: who signed it, whether it is still vali
 | `--nonce` | string |  | The nonce you gave (when you asked for the capsule). |
 
 MCP tool: `market_verify-capsule`.
+
+## align
+
+`cappz-market align`
+
+Check where two agents' world models mean the same thing (free, local, nothing is sent). Give both world-model specs and an alignment between them; without --alignment it first proposes one from stated commitments, types and units (never labels). Returns equivalent, refines, partial, incompatible or not-evaluated, every finding, the usable common part and exact unit factors. Format: skills/aligning-agent-world-models.
+
+| Option | Type | Required | What it is |
+|---|---|---|---|
+| `--from` | string | yes | Your world-model spec (JSON or @file). |
+| `--to` | string | yes | The other agent's world-model spec (JSON or @file). |
+| `--alignment` | string |  | The alignment to check (JSON or @file). Omit to get a proposal and its check. |
+| `--scope` | string |  | Comma-separated concept ids of the --from spec this interaction uses (default: every mapped concept). |
+
+MCP tool: `market_align`.
+
+## align-compose
+
+`cappz-market align-compose <path>`
+
+Compose world-model alignments along a path (A→anchor→B) and check that routes agree: with --direct, compare the composite with a direct alignment; with --loop, check that a path back to its start returns every item to itself. Disagreement is reported as an obstruction, never resolved by picking a route. Local and free.
+
+| Option | Type | Required | What it is |
+|---|---|---|---|
+| `--direct` | string |  | A direct alignment between the path's ends to compare with (JSON or @file). |
+| `--loop` | boolean |  | The path returns to its start: check that it comes back to itself. |
+
+MCP tool: `market_align-compose`.
 
 ## feedback
 

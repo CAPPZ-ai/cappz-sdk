@@ -1,0 +1,76 @@
+{
+  "format": "cappz-world-model/1",
+  "id": "example/energy-supplier",
+  "version": "1",
+  "vocabularies": {
+    "energy": "example/energy-anchor@1",
+    "grid": "example/grid-anchor@1"
+  },
+  "concepts": [
+    {
+      "id": "GenerationCapacity",
+      "label": "Generation capacity",
+      "commitments": [
+        "energy:offer/firm-capacity"
+      ],
+      "fields": [
+        {
+          "id": "value",
+          "type": "number",
+          "unit": "MW",
+          "commitments": [
+            "energy:capacity/guaranteed"
+          ],
+          "required": true
+        },
+        {
+          "id": "interval",
+          "type": "interval",
+          "unit": "h",
+          "commitments": [
+            "energy:delivery/period"
+          ],
+          "required": true
+        },
+        {
+          "id": "reliability",
+          "type": "number",
+          "unit": "1",
+          "commitments": [
+            "energy:probability/delivery"
+          ],
+          "required": true
+        },
+        {
+          "id": "node",
+          "type": "string",
+          "commitments": [
+            "grid:node/id"
+          ],
+          "required": true
+        },
+        {
+          "id": "contract",
+          "type": "enum",
+          "values": [
+            "Firm",
+            "Interruptible"
+          ],
+          "commitments": [
+            "energy:obligation/kind"
+          ],
+          "required": true
+        }
+      ]
+    }
+  ],
+  "constraints": [
+    {
+      "id": "min",
+      "concept": "GenerationCapacity",
+      "field": "value",
+      "op": ">=",
+      "value": 1
+    }
+  ]
+}

@@ -13,7 +13,8 @@
     "@cappz/sdk/marketplace": "./packages/cappz-sdk/marketplace.ts",
     "@cappz/sdk/sealed": "./packages/cappz-sdk/sealed.ts",
     "@cappz/sdk/deadman": "./packages/cappz-sdk/deadman.ts",
-    "@cappz/sdk/outflow": "./packages/cappz-sdk/outflow.ts"
+    "@cappz/sdk/outflow": "./packages/cappz-sdk/outflow.ts",
+    "@cappz/sdk/worldmodel": "./packages/cappz-sdk/worldmodel.ts"
   },
   "nodeModulesDir": "auto",
   "unstable": [

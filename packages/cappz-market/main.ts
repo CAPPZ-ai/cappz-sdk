@@ -31,6 +31,7 @@ export const HELP_GROUPS: Array<[string, string[]]> = [
   ['Chat sessions', ['session-open', 'session', 'session-check', 'session-close']],
   ['Pay and finish a deal', ['fund', 'accept', 'reject', 'release', 'take-back', 'claim', 'redeem', 'close', 'dispute', 'cancel', 'review']],
   ['Check before you pay', ['check', 'payee', 'confirm-payee', 'evaluate']],
+  ['Agree on meaning (world models)', ['align', 'align-compose']],
   ['Paid helpers', ['draft', 'scout', 'hire']],
   ['Equipment safety (Constraint Guard)', ['constraints-draft', 'constraints-review', 'constraints-triage']],
   ['Security and migration reviews', ['saml-reconcile', 'legacy-review']],

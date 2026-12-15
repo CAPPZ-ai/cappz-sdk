@@ -1,0 +1,75 @@
+---
+name: aligning-agent-world-models
+description: Checks where two agents' world models mean the same thing before they rely on each other's data or actions, using cappz-market align (free, local, nothing is sent). Each agent states a world-model spec — concepts, fields with units and commitment ids, relations, bounds and actions — and an alignment maps one onto the other; the check returns equivalent, refines, partial, incompatible or not-evaluated with every finding, the usable common part and exact unit factors. Meaning comes from stated commitments and units, never labels, so "capacity" that means maximum available is never equated with "capacity" that means guaranteed. Alignments compose through shared anchor models, and routes or loops that disagree are reported as obstructions. Use when an agent must consume another agent's data, offer or deliverable whose schema it did not define, when agreeing deal terms across organizations, when a counterparty's spec changes version, or when connecting several agents through a shared standard.
+---
+
+# Aligning agent world models
+
+Agents for people, companies, suppliers and governments each keep their own picture of the world. They do not need the same picture. They need to know, for the interaction at hand, where their pictures mean the same thing and where they do not. This skill finds that out before anyone relies on the other's data.
+
+## Requirements
+
+- The `cappz-market` tool (skill **using-cappz-marketplace**). Nothing here needs a wallet, a sign-in or a network: the check runs on your computer.
+- Your world-model spec, and the other agent's. Format: [reference/spec-format.md](reference/spec-format.md).
+
+## Workflow
+
+```
+Progress:
+- [ ] Write (or load) your spec; ask the other agent for theirs (id, version and the spec itself)
+- [ ] Propose: cappz-market align --from @mine.json --to @theirs.json --scope <concepts this deal uses>
+- [ ] Review every pair in proposedAlignment; fix, save as alignment.json
+- [ ] Check: cappz-market align --from @mine.json --to @theirs.json --alignment @alignment.json --scope …
+- [ ] Act on the verdict (below); keep the report with the deal
+- [ ] Re-check whenever either spec changes version
+```
+
+1. **Scope.** Check only what the interaction uses (`--scope` names concepts of the `--from` spec). Two agents can be equivalent for scheduling delivery and incompatible for emissions accounting; that is normal.
+2. **Propose, then review.** Without `--alignment` the tool proposes pairs from shared commitment ids, equal types and equal dimensions, never from names. A proposal is not evidence: read each pair and remove any you cannot justify.
+3. **Check.** The report's `verdict`:
+   - `equivalent`: everything in scope keeps its meaning both ways and nothing is left over. Data can move in either direction, converted by `concepts[].factors`.
+   - `refines`: one model is the more detailed one (`direction: forward` means the `--from` spec). Data moves reliably in that direction; detail is lost.
+   - `partial`: only `concepts[].usableForward` / `usableBackward` are usable. `because` names the first blocker.
+   - `incompatible`: nothing in scope carries its meaning. Do not trade on these terms.
+   - `not-evaluated`: an input is malformed or the alignment names another spec version. Fix it and run again; never treat this as a pass.
+4. **Findings say what to do.** `commitment-conflict` (the same field means different things: agree terms or exclude it), `meaning-unstated` (nobody said what it means: add a commitment id), `unit-mismatch`, `required-unmapped`, `constraint-unguaranteed` (check each value against the receiver's bound), `relation-weaker`, and the rest in the spec format reference.
+
+## Through a shared anchor
+
+Do not align with every agent you meet. Align your spec once with a public anchor model for your domain, and ask counterparties to do the same:
+
+```
+cappz-market align-compose @mine-to-anchor.json,@anchor-to-theirs.json          # the composite A→B
+cappz-market align --from @mine.json --to @theirs.json --alignment @composed.json
+cappz-market align-compose @mine-to-anchor.json,@anchor-to-theirs.json --direct @our-direct.json
+cappz-market align-compose @a-b.json,@b-c.json,@c-a.json --loop
+```
+
+With `--direct` or `--loop`, `state: obstruction` lists where two routes disagree. The agents involved cannot share one interpretation along those routes. Report it; do not pick a route.
+
+## Proof level (HoTTLean)
+
+An `equivalent` alignment can also be proved. `npm run wm:prove -- --from … --to … --alignment … --hottlean <checkout>` (in the SDK repo) generates a Lean file for HoTTLean's `hott0` theory and compiles it. Per mapped concept, the file proves that the source record and the target record are equivalent types: there is a bi-invertible map between them, given an equivalence for each field's values. The proof is built from the `WorldModels.Equiv` blocks (identity, composition, pairing, swap, regrouping).
+
+The record it writes (`cappz-world-model-proof/1`):
+- `state`: `proved`, `rejected` or `not-evaluated`;
+- the generated file and its SHA-256;
+- the HoTTLean commit and the WorldModels library's SHA-256;
+- the HoTTLean theory axioms used (none) and the Lean axioms.
+
+Anyone can re-check it with `lake env lean <file>` in a checkout at that commit.
+
+- It needs a built HoTTLean checkout with `lake build WorldModels`, about 13 GB of disk and about 4 GB of memory per run.
+- A five-field record takes about 80 s on a desktop CPU.
+- The proof covers structure only. Unit factors, enum maps and commitments are established by the check.
+- Lean exits 0 on `sorry`, so `rejected` is decided from the printed axioms, not from the exit code.
+
+Try it on [examples/](examples/): `supplier.json`, `procurement.json` and `alignment.json`, which check as `equivalent`.
+
+## Rules
+
+- Never equate fields because their names or units match. Only shared commitment ids carry meaning.
+- Meaning is not fact. Two agents that agree what "delivery date" means can still disagree on the date. Keep each value's source, time and evidence; this check does not settle facts.
+- A report is about the exact spec versions it names (`from.sha256`, `to.sha256`). After either spec changes, the old report is stale: check again.
+- `trust.level: checked` means this deterministic check ran over the stated specs. It is not a signature and not a proof; a proof is a separate `cappz-world-model-proof/1` record. Say which one you have when you report a result.
+- Send your spec to a counterparty only with the agreement of the person you act for: it can reveal how your organization works.

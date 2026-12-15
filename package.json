@@ -28,7 +28,8 @@
     "./constraints": "./packages/cappz-sdk/constraints.ts",
     "./sealed": "./packages/cappz-sdk/sealed.ts",
     "./deadman": "./packages/cappz-sdk/deadman.ts",
-    "./outflow": "./packages/cappz-sdk/outflow.ts"
+    "./outflow": "./packages/cappz-sdk/outflow.ts",
+    "./worldmodel": "./packages/cappz-sdk/worldmodel.ts"
   },
   "scripts": {
     "test": "vitest run",
@@ -38,7 +39,8 @@
     "market:build": "vite-node packages/cappz-market/write-docs.ts && node packages/cappz-market/build.mjs",
     "native:bench": "vite-node packages/cappz-native/bench/sdk-bench.ts",
     "validate:token-stage": "vite-node tools/validate-token-stage.ts --",
-    "skills:eval": "vite-node tools/run-skill-evals.ts"
+    "skills:eval": "vite-node tools/run-skill-evals.ts",
+    "wm:prove": "vite-node tools/wm-prove.ts --"
   },
   "dependencies": {
     "@noble/curves": "^2.4.0",

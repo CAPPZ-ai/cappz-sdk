@@ -24,6 +24,7 @@ import { milestoneAmounts, defaultMilestones, subcontractGate } from '../../src/
 import { searchMarket } from '../../src/lib/marketplace/search';
 import { listingCard, requestCard } from '../../src/lib/marketplace/publicRead';
 import { HANDOFF_KINDS, describeHandoff, decodeHandoff, handoffUrl, normalizeIntent, type HandoffIntent } from '../../src/lib/marketplace/chatHandoff';
+import { checkAlignment, checkLoop, compareRoutes, composeChain, specProblems, suggestAlignment, type WorldModelAlignment, type WorldModelSpec } from '../../src/lib/worldModel/index';
 import { createContextCapsule, extractCapsule, formatCapsule, verifyContextCapsule, CAPSULE_DEFAULT_AUD, CAPSULE_MAX_TTL_MS, type CopeRef } from '../../src/lib/identity/contextCapsule';
 import { decodeDisclosure } from '../../src/lib/identity/sdJwt';
 import { parseDidKey } from '../../src/lib/identity/didKey';
@@ -111,6 +112,12 @@ const textOrFile = async (v: unknown): Promise<string | undefined> => {
   if (v === undefined || v === null || v === '') return undefined;
   const t = String(v);
   return t.startsWith('@') ? readFile(resolve(t.slice(1)), 'utf8') : t;
+};
+/** A JSON value from text or @file; `what` names it in the error. */
+const jsonOrFile = async <T>(v: unknown, what: string): Promise<T> => {
+  const t = await textOrFile(v);
+  if (t === undefined) throw new ToolError(`Missing ${what}.`);
+  try { return JSON.parse(t) as T; } catch (e) { throw new ToolError(`${what} is not valid JSON: ${(e as Error).message}`, 'Pass the JSON itself or @path/to/file.json.'); }
 };
 /** COPE references: a JSON array of {path, title?, note?}, or comma-separated addresses (each optionally "address=title"). */
 const copeRefsOf = (raw: string | undefined): CopeRef[] => {
@@ -2210,6 +2217,52 @@ export const COMMANDS: Command[] = [
         note: v.body?.note ?? null,
         claims: v.claims ? { state: v.claims.state, because: v.claims.because, boundToHolder: v.claims.holderMatches, values: v.claims.holderMatches ? v.claims.claims : {}, issuer: v.claims.issuer ?? null, level: v.claims.evidence?.level ?? null } : null,
       };
+    },
+  },
+  {
+    name: 'align',
+    summary: 'Check where two agents\' world models mean the same thing (free, local, nothing is sent). Give both world-model specs and an alignment between them; without --alignment it first proposes one from stated commitments, types and units (never labels). Returns equivalent, refines, partial, incompatible or not-evaluated, every finding, the usable common part and exact unit factors. Format: skills/aligning-agent-world-models.',
+    params: [
+      { name: 'from', type: 'string', description: 'Your world-model spec (JSON or @file).', required: true },
+      { name: 'to', type: 'string', description: 'The other agent\'s world-model spec (JSON or @file).', required: true },
+      { name: 'alignment', type: 'string', description: 'The alignment to check (JSON or @file). Omit to get a proposal and its check.' },
+      { name: 'scope', type: 'string', description: 'Comma-separated concept ids of the --from spec this interaction uses (default: every mapped concept).' },
+    ],
+    async run(a) {
+      const from = await jsonOrFile<WorldModelSpec>(a.from, '--from');
+      const to = await jsonOrFile<WorldModelSpec>(a.to, '--to');
+      for (const [flag, spec] of [['--from', from], ['--to', to]] as const) { const p = specProblems(spec); if (p.length) throw new ToolError(`${flag} is not a usable world-model spec: ${p.join(' ')}`, 'See skills/aligning-agent-world-models/reference/spec-format.md.'); }
+      const suggested = a.alignment === undefined || a.alignment === '';
+      const alignment = suggested ? await suggestAlignment(from, to) : await jsonOrFile<WorldModelAlignment>(a.alignment, '--alignment');
+      const report = await checkAlignment(from, to, alignment, { scope: a.scope ? list(String(a.scope)) : undefined });
+      return {
+        ...report,
+        ...(suggested ? { proposedAlignment: alignment, proposal: 'This alignment was proposed, not given: review every pair, save it, and check it again with --alignment @file before relying on it.' } : {}),
+        next: report.verdict === 'not-evaluated' ? 'Fix the inputs named in findings and run again.'
+          : report.verdict === 'equivalent' || report.verdict === 'refines' ? 'Keep this report with the deal; re-check whenever either spec changes version.'
+          : 'Use only the usable fields listed per concept, or agree a commitment for each blocked field and re-check.',
+      };
+    },
+  },
+  {
+    name: 'align-compose',
+    summary: 'Compose world-model alignments along a path (A→anchor→B) and check that routes agree: with --direct, compare the composite with a direct alignment; with --loop, check that a path back to its start returns every item to itself. Disagreement is reported as an obstruction, never resolved by picking a route. Local and free.',
+    params: [
+      { name: 'path', type: 'string', description: 'Comma-separated alignments in order, each JSON file as @file (e.g. @a-anchor.json,@anchor-b.json).', required: true, positional: true },
+      { name: 'direct', type: 'string', description: 'A direct alignment between the path\'s ends to compare with (JSON or @file).' },
+      { name: 'loop', type: 'boolean', description: 'The path returns to its start: check that it comes back to itself.' },
+    ],
+    async run(a) {
+      const parts = list(String(a.path ?? ''));
+      if (!parts.length) throw new ToolError('Give at least one alignment.', 'cappz-market align-compose @a-anchor.json,@anchor-b.json');
+      const path: WorldModelAlignment[] = [];
+      for (const [i, p] of parts.entries()) path.push(await jsonOrFile<WorldModelAlignment>(p, `alignment ${i + 1}`));
+      if (a.loop) return { loop: checkLoop(path) };
+      let composed: WorldModelAlignment;
+      try { composed = composeChain(path); } catch (e) { throw new ToolError((e as Error).message, 'Each leg must start at the exact spec version (id, version and sha256) where the previous one ends.'); }
+      const out: Record<string, unknown> = { composed, note: 'Check the composite against both specs with: cappz-market align --from … --to … --alignment @composed.json' };
+      if (a.direct) out.routes = compareRoutes(composed, await jsonOrFile<WorldModelAlignment>(a.direct, '--direct'));
+      return out;
     },
   },
   {
