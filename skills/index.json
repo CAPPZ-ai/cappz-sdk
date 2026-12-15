@@ -11,7 +11,9 @@
       "raw": "https://raw.githubusercontent.com/CAPPZ-ai/cappz-sdk/main/skills/aligning-agent-world-models/SKILL.md",
       "commands": [
         "align",
-        "align-compose"
+        "align-compose",
+        "find",
+        "hire"
       ],
       "tools": [],
       "guides": []

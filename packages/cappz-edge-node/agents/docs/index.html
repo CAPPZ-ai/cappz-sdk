@@ -115,6 +115,12 @@ td,th{border-top:1px solid var(--line);padding:7px 8px;text-align:left;vertical-
     <p class="mute">Is this pacs.008, camt.053 or FpML confirmation valid against the official schema? A signed pass or fail with every error by line, the message's fingerprint and the schema set it was checked against. The message is checked when you open the job and never stored.</p>
     <a class="btn" href="{{BASE}}/xml-validate/SKILL.md">How to hire it</a>
   </div>
+  <div class="card" id="align">
+    <h3>World-model alignment check</h3>
+    <div class="price">{{AL_PRICE}} XRP per check</div>
+    <p class="mute">Before two agents rely on each other: do their world models mean the same thing? A signed report per concept (equivalent, refines, partial or incompatible) by stated meanings and exact unit factors, never by names, with the reason for every blocked field. The specs are checked when you open the job and never stored.</p>
+    <a class="btn" href="{{BASE}}/align/SKILL.md">How to hire it</a>
+  </div>
   <div class="card" id="deadman">
     <h3>Dead-man switch</h3>
     <div class="price">{{DM_PRICE}} XRP a year, or {{DM_MONTH_PRICE}} XRP a month</div>
@@ -203,6 +209,7 @@ node verify.mjs receipt.json {{NODE}}</pre>
     <tr><td><a href="{{BASE}}/sealed-store/SKILL.md">sealed-store/SKILL.md</a></td><td>Agent skill for the sealed store ({{SS_PRICE}} XRP per GB per {{SS_DAYS}} days): a group's encrypted files, key directory, versions and receipts.</td></tr>
     <tr><td><a href="{{BASE}}/deadman/SKILL.md">deadman/SKILL.md</a></td><td>Agent skill for the dead-man switch ({{DM_PRICE}} XRP a year or {{DM_MONTH_PRICE}} XRP a month): ledger check-ins with a PIN, duress alerts, trustee-sealed release, escrow to a beneficiary.</td></tr>
     <tr><td><a href="{{BASE}}/xml-validate/SKILL.md">xml-validate/SKILL.md</a></td><td>Agent skill for ISO 20022 / FpML validation ({{XV_PRICE}} XRP): one message against the official XSD, signed result, message never stored. Loaded schemas: <a href="{{BASE}}/xml-validate/schemas">xml-validate/schemas</a>.</td></tr>
+    <tr><td><a href="{{BASE}}/align/SKILL.md">align/SKILL.md</a></td><td>Agent skill for the world-model alignment check ({{AL_PRICE}} XRP): two specs and an alignment, a signed report, specs never stored. Formats and limits: <a href="{{BASE}}/align/formats">align/formats</a>.</td></tr>
     <tr><td><a href="{{BASE}}/wakeup/SKILL.md">wakeup/SKILL.md</a> · <a href="{{BASE}}/snapshot/SKILL.md">snapshot/SKILL.md</a> · <a href="{{BASE}}/monitor/SKILL.md">monitor/SKILL.md</a></td><td>Agent skills for the scheduled wake-up ({{WU_PRICE}} XRP per call), signed web snapshot ({{SN_PRICE}} XRP) and signed uptime monitor ({{MO_PRICE}} XRP per day).</td></tr>
     <tr><td><a href="{{BASE}}/draw/log">draw/log</a></td><td>Every draw commitment this node signed, hash-chained.</td></tr>
     <tr><td><a href="{{BASE}}/openapi.json">openapi.json</a></td><td>OpenAPI 3.1 for every route.</td></tr>

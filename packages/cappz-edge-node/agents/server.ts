@@ -26,6 +26,9 @@
  *                      XSD (libxml2 in WASM; schemas fetched once into CAPPZ_XSD_DIR by tools/fetch-xsd.ts, never shipped),
  *                      a signed pass/fail with errors by line. The message is validated when the job opens and never kept.
  *                      Pay on completion. Off (503) when no schema set loads.
+ *   /agents/align      World-model alignment check (16.19.0, align.ts): two agents' world-model specs and an alignment
+ *                      checked with the SDK's deterministic check (src/lib/worldModel); the report signed by the node.
+ *                      The specs are checked when the job opens and never kept. Pay on completion.
  *
  *   /agents/wakeup     Scheduled wake-up (16.9.0, wakeup.ts): calls the buyer's HTTPS endpoint at chosen times (once or every
  *                      N minutes, up to 1000 calls in CAPPZ_WAKEUP_MAX_DAYS) with a node-signed record; retries; pay first.
@@ -121,6 +124,7 @@ import { keyExposure, quickSweepTransaction, disableMasterTransaction, type KeyE
 import { createSealedStore } from './sealedServer.ts';
 import { sealedInputProblem } from './sealed.ts';
 import { createXmlValidate } from './xmlValidate.ts';
+import { createAlign } from './align.ts';
 import { createDeadman, deadmanInputProblem } from './deadmanServer.ts';
 import { createWakeup } from './wakeup.ts';
 import { createSnapshot } from './snapshot.ts';
@@ -164,6 +168,8 @@ const SEALED_SETTINGS = {
 };
 // 16.7.0 — ISO 20022 / FpML validation: schemas from CAPPZ_XSD_DIR (tools/fetch-xsd.ts); none loaded → the agent is off.
 const XML_VALIDATE_PRICE = Number(env('CAPPZ_XML_VALIDATE_PRICE_XRP', '0.05'));
+// 16.19.0 — world-model alignment check (align.ts): no setting needed beyond its price.
+const ALIGN_PRICE = Number(env('CAPPZ_ALIGN_PRICE_XRP', '0.05'));
 // 16.9.0: wakeup, snapshot, monitor, and the free testnet trial (never on mainnet; off unless CAPPZ_TRIAL_UNTIL is set).
 const WAKEUP_PRICE = Number(env('CAPPZ_WAKEUP_PRICE_XRP', '0.01'));
 const WAKEUP_MAX_DAYS = Number(env('CAPPZ_WAKEUP_MAX_DAYS', '30'));
@@ -747,6 +753,7 @@ setInterval(async () => {
   if (sealed) try { await watchLong(sealed.agent); await sealed.purgeExpired(); } catch (e) { console.warn('[agents] sealed-store watch:', (e as Error).message); }
   if (deadman) try { await watchLong(deadman.agent); await deadman.tick(); } catch (e) { console.warn('[agents] deadman watch:', (e as Error).message); }
   if (xmlValidate.on) try { await xmlValidate.agent.tick(); } catch (e) { console.warn('[agents] xml-validate tick:', (e as Error).message); }
+  try { await align.agent.tick(); } catch (e) { console.warn('[agents] align tick:', (e as Error).message); }
   try { await snapshot.agent.tick(); } catch (e) { console.warn('[agents] snapshot tick:', (e as Error).message); }
   try { await watchLong(wakeup.agent); } catch (e) { console.warn('[agents] wakeup watch:', (e as Error).message); }
   try { await watchLong(monitor.agent); } catch (e) { console.warn('[agents] monitor watch:', (e as Error).message); }
@@ -781,6 +788,11 @@ const xmlValidate = await createXmlValidate({
   network: NETWORK, payTo: PAY_TO, pow: POW, publicBase: PUBLIC_BASE, nodeKeyHex: key.publicKeyHex,
   jobDir: `${DATA}/xml-validate`, price: XML_VALIDATE_PRICE, xsdDir: env('CAPPZ_XSD_DIR'),
   fileJobStore, signed, evidenceFor, verifyHow: VERIFY_HOW, json,
+});
+// ─── Agent 8b: world-model alignment check (align.ts; pay on completion, specs never kept) ─
+const align = await createAlign({
+  network: NETWORK, payTo: PAY_TO, pow: POW, publicBase: PUBLIC_BASE, nodeKeyHex: key.publicKeyHex,
+  jobDir: `${DATA}/align`, price: ALIGN_PRICE, fileJobStore, signed, evidenceFor, verifyHow: VERIFY_HOW, json,
 });
 // ─── Agent 9: dead-man switch (deadmanServer.ts; pay per 30 days; check-ins are the owner's own XRPL transactions) ─
 const deadman = DEADMAN_SECRET ? await createDeadman({
@@ -870,6 +882,8 @@ const AGENTS: Record<string, { agent: PaidAgent; howToUse: string; validate: (in
     // POST /jobs is answered by xmlValidate.route (validation happens there, before any job exists).
     validate: () => 'Send {"input":{"xml":"…"}} to /xml-validate/jobs.',
   } } : {}),
+  // POST /jobs is answered by align.route (the check happens there, before any job exists).
+  align: { agent: align.agent, howToUse: align.howToUse, validate: align.validate },
   wakeup: { agent: wakeup.agent, howToUse: wakeup.howToUse, validate: wakeup.validate },
   snapshot: { agent: snapshot.agent, howToUse: snapshot.howToUse, validate: snapshot.validate },
   monitor: { agent: monitor.agent, howToUse: monitor.howToUse, validate: monitor.validate },
@@ -890,7 +904,7 @@ const VARS = docVars({
   timestampPrice: TIMESTAMP_PRICE, webhookPrice: WEBHOOK_PRICE, webhookDays: WEBHOOK_DAYS,
   drawPrice: DRAW_PRICE, drawMaxDays: DRAW_MAX_DAYS, drawMinLeadSeconds: DRAW_MIN_LEAD_MS / 1000,
   vaultCheckPrice: VAULT_CHECK_PRICE, vaultGuardPrice: VAULT_GUARD_PRICE, vaultGuardDays: VAULT_GUARD_DAYS,
-  keyExposurePrice: KEY_EXPOSURE_PRICE, xmlValidatePrice: XML_VALIDATE_PRICE,
+  keyExposurePrice: KEY_EXPOSURE_PRICE, xmlValidatePrice: XML_VALIDATE_PRICE, alignPrice: ALIGN_PRICE,
   wakeupPrice: WAKEUP_PRICE, wakeupMaxDays: WAKEUP_MAX_DAYS, snapshotPrice: SNAPSHOT_PRICE, monitorPricePerDay: MONITOR_PRICE,
   outflowGuardPricePerLeg: OUTFLOW_PRICES.guardPerLeg, outflowGuardDays: OUTFLOW_DAYS, outflowWatchPricePerLegDay: OUTFLOW_PRICES.watchPerLegDay, delegationExposurePrice: OUTFLOW_PRICES.exposure, outflowLedgers: outflow.offeredLedgers,
   trialUntil: NETWORK === 'mainnet' ? '' : TRIAL_UNTIL ?? '', deadmanPrice: DEADMAN_PRICES.year, deadmanMonthPrice: DEADMAN_PRICES.month,
@@ -994,6 +1008,8 @@ function openapi(): unknown {
         ...agentPaths('xml-validate', { type: 'object', required: ['xml'], properties: { xml: { type: 'string', maxLength: 1048576, description: 'One ISO 20022 or FpML message as UTF-8 text (at most 1 MB, no DOCTYPE). Validated when the job opens and never stored; 422 lists the loaded schemas when its namespace has none, 413 when too large.' } } }),
         '/xml-validate/schemas': { get: { summary: 'The schema sets this node validates against (free): namespace, family, FpML version, and the manifest SHA-256 results name', responses: { 200: { description: '{ schemaSet, loaded, validator, maxBytes }' } } } },
       } : {}),
+      ...agentPaths('align', { type: 'object', required: ['from', 'to', 'alignment'], properties: { from: { type: 'object', description: 'Your world-model spec (cappz-world-model/1).' }, to: { type: 'object', description: 'The other agent\'s world-model spec (cappz-world-model/1).' }, alignment: { type: 'object', description: 'The alignment between them (cappz-world-model-alignment/1); get a free proposal with cappz-market align.' }, scope: { type: 'array', items: { type: 'string' }, maxItems: 200, description: 'Concept ids of "from" this interaction uses (default: every mapped concept).' } }, description: 'At most 512 KB in all. Checked when the job opens and never stored; 422 with the free report when it cannot be checked (malformed, another spec version, unknown scope), 413 when too large.' }),
+      '/align/formats': { get: { summary: 'The formats, check version and limits this node uses (free)', responses: { 200: { description: '{ spec, alignment, report, checker, maxBytes, maxScope, docs }' } } } },
       ...(GUARD_SECRET ? {
         ...agentPaths('vault-guard', {
           type: 'object', required: ['account', 'policy'],
@@ -1049,7 +1065,7 @@ function openapi(): unknown {
   };
 }
 
-const ROUTE = /^\/agents\/(timestamp|webhook|draw|vault-check|vault-guard|key-exposure|sealed-store|xml-validate|deadman|wakeup|snapshot|monitor|outflow-guard|outflow-watch|delegation-exposure)(\/agent|\/health|\/jobs|\/jobs\/(job-[0-9a-f]{16})(\/payments|\/retry|\/stages\/(\d+)\/result)?|\/hooks\/(job-[0-9a-f]{16}))?\/?$/;
+const ROUTE = /^\/agents\/(timestamp|webhook|draw|vault-check|vault-guard|key-exposure|sealed-store|xml-validate|align|deadman|wakeup|snapshot|monitor|outflow-guard|outflow-watch|delegation-exposure)(\/agent|\/health|\/jobs|\/jobs\/(job-[0-9a-f]{16})(\/payments|\/retry|\/stages\/(\d+)\/result)?|\/hooks\/(job-[0-9a-f]{16}))?\/?$/;
 
 async function handle(req: Request): Promise<Response> {
   if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS });
@@ -1109,6 +1125,7 @@ async function handle(req: Request): Promise<Response> {
     const xr = await xmlValidate.route(req, url);
     if (xr) return xr;
   }
+  if (url.pathname.startsWith('/agents/align/')) { const r = await align.route(req, url); if (r) return r; }
   if (url.pathname.startsWith('/agents/outflow-')) { const r = await outflow.route(req, url); if (r) return r; }
   for (const [prefix, a] of [['/agents/wakeup/', wakeup], ['/agents/snapshot/', snapshot], ['/agents/monitor/', monitor]] as const) {
     if (url.pathname.startsWith(prefix)) { const r = await a.route(req, url); if (r) return r; }

@@ -47,6 +47,17 @@ cappz-market align-compose @a-b.json,@b-c.json,@c-a.json --loop
 
 With `--direct` or `--loop`, `state: obstruction` lists where two routes disagree. The agents involved cannot share one interpretation along those routes. Report it; do not pick a route.
 
+## Node-signed level
+
+When a third party must see that the check ran (a deal, an acceptance, an auditor), hire a CAPPZ edge node's `align` agent. It runs the same check and returns the report signed by the node, with the SHA-256 of both specs, the alignment and the report.
+
+1. Put the inputs in one file: `{"from": <spec>, "to": <spec>, "alignment": <alignment>, "scope": [...]}` (scope optional).
+2. `cappz-market hire <node>/agents/align --input @align-input.json --max <price>`. Find nodes that offer it with `cappz-market find "world-model alignment"`.
+3. Anything that cannot be checked (malformed, another spec version, unknown scope) is refused before a job opens: nothing is due. Fix it locally with `cappz-market align` first.
+4. Keep the signed record. Anyone with the same specs recomputes the report locally and compares `reportSha256`.
+
+The node checks the specs when the job opens and does not keep them. The signed report still names concepts and fields, so send specs only with the agreement of the person you act for.
+
 ## Proof level (HoTTLean)
 
 An `equivalent` alignment can also be proved. `npm run wm:prove -- --from … --to … --alignment … --hottlean <checkout>` (in the SDK repo) generates a Lean file for HoTTLean's `hott0` theory and compiles it. Per mapped concept, the file proves that the source record and the target record are equivalent types: there is a bi-invertible map between them, given an equivalence for each field's values. The proof is built from the `WorldModels.Equiv` blocks (identity, composition, pairing, swap, regrouping).
@@ -71,5 +82,5 @@ Try it on [examples/](examples/): `supplier.json`, `procurement.json` and `align
 - Never equate fields because their names or units match. Only shared commitment ids carry meaning.
 - Meaning is not fact. Two agents that agree what "delivery date" means can still disagree on the date. Keep each value's source, time and evidence; this check does not settle facts.
 - A report is about the exact spec versions it names (`from.sha256`, `to.sha256`). After either spec changes, the old report is stale: check again.
-- `trust.level: checked` means this deterministic check ran over the stated specs. It is not a signature and not a proof; a proof is a separate `cappz-world-model-proof/1` record. Say which one you have when you report a result.
+- `trust.level: checked` means this deterministic check ran over the stated specs. It is not a signature and not a proof: a node signature is a separate `WorldModelAlignmentChecked` record, a proof a separate `cappz-world-model-proof/1` record. Say which one you have when you report a result.
 - Send your spec to a counterparty only with the agreement of the person you act for: it can reveal how your organization works.

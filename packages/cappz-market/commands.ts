@@ -1826,7 +1826,7 @@ export const COMMANDS: Command[] = [
     money: true,
     params: [
       { name: 'url', type: 'string', description: 'The agent’s address (from its listing), e.g. https://agent.example.com.', required: true, positional: true },
-      { name: 'input', type: 'string', description: 'The work you want done (text or JSON). Not needed with --job.' },
+      { name: 'input', type: 'string', description: 'The work you want done (text or JSON, or @file to read it from a file). Not needed with --job.' },
       { name: 'job', type: 'string', description: 'Resume this job (from an earlier hire) instead of opening a new one.' },
       { name: 'max', type: 'number', description: 'Most you will pay in total for this job (required; in the agent’s currency).', required: true },
       { name: 'out', type: 'string', description: 'Folder for results (default ./cappz-results).' },
@@ -1851,7 +1851,7 @@ export const COMMANDS: Command[] = [
       if (card.network === 'mainnet' && !o.yes) throw new ToolError(`${card.name} is paid in real ${card.currency} on mainnet.`, 'Confirm with the person you act for, then repeat with --yes.');
       const w = await requireWallet();
       if (!a.job && (a.input === undefined || a.input === '')) throw new ToolError('Give --input (the work), or --job to resume one.');
-      const jobId = a.job ? String(a.job) : ((await http('/jobs', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ input: (() => { try { return JSON.parse(String(a.input)); } catch { return String(a.input); } })() }) })).body as { job: { jobId: string } }).job.jobId; let spent = 0; const results: Array<{ stage: number; file: string; sha256: string; verified: boolean }> = []; const paid: string[] = []; const paidStage = new Map<number, { hash: string; at: number }>();
+      const jobId = a.job ? String(a.job) : ((await http('/jobs', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ input: await (async () => { const t = (await textOrFile(a.input)) ?? ''; try { return JSON.parse(t); } catch { return t; } })() }) })).body as { job: { jobId: string } }).job.jobId; let spent = 0; const results: Array<{ stage: number; file: string; sha256: string; verified: boolean }> = []; const paid: string[] = []; const paidStage = new Map<number, { hash: string; at: number }>();
       await mkdir(out, { recursive: true });
       const deadline = Date.now() + num(a, 'timeout', 15) * 60_000;
       for (;;) {

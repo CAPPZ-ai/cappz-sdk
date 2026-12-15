@@ -840,7 +840,7 @@ Hire a CAPPZ paid agent at its URL: open a job, pay each stage from your wallet,
 
 | Option | Type | Required | What it is |
 |---|---|---|---|
-| `--input` | string |  | The work you want done (text or JSON). Not needed with --job. |
+| `--input` | string |  | The work you want done (text or JSON, or @file to read it from a file). Not needed with --job. |
 | `--job` | string |  | Resume this job (from an earlier hire) instead of opening a new one. |
 | `--max` | number | yes | Most you will pay in total for this job (required; in the agent’s currency). |
 | `--out` | string |  | Folder for results (default ./cappz-results). |
