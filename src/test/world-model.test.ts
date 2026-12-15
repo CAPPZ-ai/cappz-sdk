@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * 16.18.0 — world-model alignment: equivalence, refinement, partial compatibility, incompatibility,
  * stale references, composition through an anchor, and routes or loops that disagree. The deliberate
