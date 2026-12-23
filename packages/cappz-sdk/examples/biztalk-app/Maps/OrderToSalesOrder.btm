@@ -1,0 +1,3 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Synthetic example -->
+<mapsource Name="BizTalk Map" Version="2"><SrcTree><Reference Location="..\Schemas\PartnerOrder.xsd" /></SrcTree><TrgTree><Reference Location="..\Schemas\SalesOrder.xsd" /></TrgTree><Pages><Page Name="Page 1"><Links><Link LinkID="1" LinkFrom="/source/Sku" LinkTo="/target/Material" Label="" /><Link LinkID="2" LinkFrom="/source/Qty" LinkTo="/target/Quantity" Label="" /></Links><Functoids><Functoid FunctoidID="1" Functoid-FID="260" Functoid-Name="Scripting"><ScripterCode><Script Language="ExternalAssembly" Assembly="Example.PartnerRules, Version=1.0.0.0, Culture=neutral" Class="Example.PartnerRules.Sku" Function="Translate" /></ScripterCode></Functoid></Functoids></Page></Pages></mapsource>

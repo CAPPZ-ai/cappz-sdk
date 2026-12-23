@@ -72,9 +72,11 @@ Use services (buy) safely:
 - [monitoring-saml-logins](https://raw.githubusercontent.com/CAPPZ-ai/cappz-sdk/main/skills/monitoring-saml-logins/SKILL.md): scheduled reconciliation of logins against IdP issuance; responding to alerts; a signed independent report (2 XRP, identities hashed locally)
 - [keeping-a-dead-man-switch](https://raw.githubusercontent.com/CAPPZ-ai/cappz-sdk/main/skills/keeping-a-dead-man-switch/SKILL.md): a dead-man switch with check-ins on the XRP Ledger, duress PIN, and a k-of-n sealed release to trustees from an edge node (1 XRP per 30 days)
 - [retiring-legacy-apps](https://raw.githubusercontent.com/CAPPZ-ai/cappz-sdk/main/skills/retiring-legacy-apps/SKILL.md): moving a PHP app or legacy signature check off route by route on shadow evidence; signed next steps (1 XRP)
+- [leaving-biztalk](https://raw.githubusercontent.com/CAPPZ-ai/cappz-sdk/main/skills/leaving-biztalk/SKILL.md): planning a move off Microsoft BizTalk Server one message corridor at a time, from a local inventory
 
 ## Other guides
 
+- [Move off BizTalk](https://github.com/CAPPZ-ai/cappz-sdk/blob/main/docs/MOVE_OFF_BIZTALK.md)
 - [SAML Guard](https://github.com/CAPPZ-ai/cappz-sdk/blob/main/docs/SAML_GUARD.md)
 - [Move off PHP](https://github.com/CAPPZ-ai/cappz-sdk/blob/main/docs/MOVE_OFF_PHP.md)
 - [Identity, trust and transports](https://github.com/CAPPZ-ai/cappz-sdk/blob/main/docs/IDENTITY_TRUST_TRANSPORTS.md)

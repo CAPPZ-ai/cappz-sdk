@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003"><ItemGroup>
+  <Map Include="Maps\PaymentToPain001.btm"><TypeName>PaymentToPain001</TypeName><Namespace>Example.Payments</Namespace></Map>
+  <Map Include="Maps\StatementToLedger.btm"><TypeName>StatementToLedger</TypeName><Namespace>Example.Payments</Namespace></Map>
+  <Map Include="Maps\ConfirmToStatus.btm"><TypeName>ConfirmToStatus</TypeName><Namespace>Example.Payments</Namespace></Map>
+  <Map Include="Maps\OrderToSalesOrder.btm"><TypeName>OrderToSalesOrder</TypeName><Namespace>Example.Payments</Namespace></Map>
+</ItemGroup></Project>

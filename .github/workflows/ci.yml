@@ -13,3 +13,4 @@ jobs:
       - run: npm install
       - run: npx vitest run
       - run: deno run -A packages/cappz-edge-node/tools/php-port.ts inventory --src packages/cappz-sdk/examples/php-app --out /tmp/port
+      - run: deno run --allow-read --allow-write packages/cappz-edge-node/tools/biztalk-inventory.ts --src packages/cappz-sdk/examples/biztalk-app --out /tmp/biztalk

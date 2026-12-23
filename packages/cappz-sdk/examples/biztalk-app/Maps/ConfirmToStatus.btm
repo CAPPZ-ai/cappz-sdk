@@ -1,0 +1,3 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Synthetic example -->
+<mapsource Name="BizTalk Map" Version="2"><SrcTree><Reference Location="..\Schemas\TradeConfirm.xsd" /></SrcTree><TrgTree><Reference Location="..\Schemas\TradeStatus.xsd" /></TrgTree><Pages><Page Name="Page 1"><Links><Link LinkID="1" LinkFrom="/source/TradeId" LinkTo="/target/TradeId" Label="" /><Link LinkID="2" LinkFrom="/source/State" LinkTo="/target/State" Label="" /></Links><Functoids></Functoids></Page></Pages></mapsource>

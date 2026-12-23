@@ -1,2 +1,2 @@
 /** Tool version: follows the SDK release that ships it. */
-export const VERSION = '16.21.1';
+export const VERSION = '16.22.0';

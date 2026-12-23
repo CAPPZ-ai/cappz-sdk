@@ -152,6 +152,20 @@
       ]
     },
     {
+      "name": "leaving-biztalk",
+      "description": "Plans a move off Microsoft BizTalk Server one message corridor at a time with CAPPZ — inventories maps (.btm), schemas, orchestrations (.odx) and exported bindings locally, links each receive port to its maps, orchestrations and send ports, sorts corridors by risk, and names the one to assess first with what is missing. Use when asked about BizTalk end of support or end of sale, a BizTalk migration or replacement, which BizTalk map, orchestration or interface to move first, or to inventory a BizTalk application or bindings file.",
+      "path": "skills/leaving-biztalk",
+      "url": "https://github.com/CAPPZ-ai/cappz-sdk/tree/main/skills/leaving-biztalk",
+      "raw": "https://raw.githubusercontent.com/CAPPZ-ai/cappz-sdk/main/skills/leaving-biztalk/SKILL.md",
+      "commands": [],
+      "tools": [
+        "biztalk-inventory"
+      ],
+      "guides": [
+        "docs/MOVE_OFF_BIZTALK.md"
+      ]
+    },
+    {
       "name": "managing-cappz-listings",
       "description": "Manages a seller's own listings on the CAPPZ Marketplace with the cappz-market tool — see every listing with what is left and the orders formed from it, change price, available units, title, description, lead time, a paid agent's endpoint or acceptance criteria, pause by setting available to 0, and close a listing. Changes apply to new orders; formed contracts keep their terms. Use when a seller or seller agent wants to see, edit, reprice, restock, pause, close or tidy up their CAPPZ listings, or asks what they are selling.",
       "path": "skills/managing-cappz-listings",

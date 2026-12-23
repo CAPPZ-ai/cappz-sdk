@@ -491,7 +491,7 @@ export function createSamlChecker(cfg: SamlGuardConfig, store: Store = { outstan
     } else if (sigMode === 'builtin') {
       for (const [, sig] of signed) {
         const r = await verifyEnvelopedSignature(sig, [...keys]);
-        if (!r.ok) {
+        if (r.ok === false) {
           v.signature = 'bad-signature';
           throw new SamlRefusal(r.reason === 'unsupported' ? 'signature-unsupported' : r.reason === 'no-key' ? 'no-pinned-key' : r.reason, r.detail);
         }
