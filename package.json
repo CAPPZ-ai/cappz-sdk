@@ -47,7 +47,7 @@
     "@noble/hashes": "^2.4.0",
     "@noble/post-quantum": "^0.7.1",
     "@noble/secp256k1": "^3.2.0",
-    "@scure/bip39": "^2.4.0",
+    "@scure/bip39": "^2.5.0",
     "@scure/btc-signer": "^2.5.0",
     "fflate": "^0.8.3",
     "graphology": "^0.26.0",
